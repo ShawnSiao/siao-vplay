@@ -841,7 +841,7 @@ mod tests {
             "is_live": false,
             "duration": 19.0,
             "filesize_approx": 533_067,
-            "webpage_url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            "webpage_url": "https://1.1.1.1/watch?v=jNQXAC9IVRw",
             "requested_downloads": [{
                 "filesize_approx": 533_067,
                 "requested_formats": [{
@@ -930,6 +930,24 @@ mod tests {
         assert_eq!(preview.file_size_bytes, Some(533_067));
         assert_eq!(preview.preview_token.len(), 64);
         assert_eq!(preview.importer_version, PINNED_YT_DLP_VERSION);
+    }
+
+    #[test]
+    fn metadata_requires_public_page_and_media_addresses_independently() {
+        let original = Url::parse("https://www.youtube.com/watch?v=jNQXAC9IVRw").unwrap();
+        let mut page = public_metadata();
+        page["webpage_url"] = Value::from("https://127.0.0.1/watch");
+        assert!(matches!(
+            parse_metadata(&original, &page, &tool()),
+            Err(YouTubeMediaError::Network(RemoteMediaError::PrivateNetwork))
+        ));
+        let mut media = public_metadata();
+        media["requested_downloads"][0]["requested_formats"][0]["url"] =
+            Value::from("https://127.0.0.1/video.mp4");
+        assert!(matches!(
+            parse_metadata(&original, &media, &tool()),
+            Err(YouTubeMediaError::SelectedMediaUnsafe)
+        ));
     }
 
     #[test]
