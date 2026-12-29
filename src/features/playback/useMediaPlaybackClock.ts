@@ -8,7 +8,7 @@ type VideoFrameCallbackApi = {
 };
 
 export function useMediaPlaybackClock(
-  videoRef: RefObject<HTMLVideoElement | null>,
+  videoRef: RefObject<HTMLVideoElement | null> | undefined,
   playing: boolean,
   fallbackPositionMs: number,
 ) {
@@ -16,7 +16,7 @@ export function useMediaPlaybackClock(
 
   useEffect(() => {
     if (!playing) return;
-    const video = videoRef.current;
+    const video = videoRef?.current;
     if (!video) return;
     const frameApi = video as unknown as Partial<VideoFrameCallbackApi>;
     let cancelled = false;
@@ -38,7 +38,7 @@ export function useMediaPlaybackClock(
         window.cancelAnimationFrame(handle);
       }
     };
-  }, [fallbackPositionMs, playing, videoRef]);
+  }, [playing, videoRef]);
 
   return playing ? positionMs : fallbackPositionMs;
 }

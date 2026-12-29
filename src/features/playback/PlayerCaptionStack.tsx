@@ -12,7 +12,6 @@ import { CaptionQuickToolbar } from "./CaptionQuickToolbar";
 import { CaptionResizeHandles } from "./CaptionResizeHandles";
 import type { CaptionFrameUpdate } from "./captionFrameSizing";
 import { KaraokeCaptionLine } from "./KaraokeCaptionLine";
-import { useMediaPlaybackClock } from "./useMediaPlaybackClock";
 import "./PlayerCaptionStack.css";
 
 type PlayerCaptionStackProps = {
@@ -66,7 +65,6 @@ export function PlayerCaptionStack({
   const [dragPosition, setDragPosition] = useState<SubtitlePosition | null>(null);
   const [resizePreview, setResizePreview] = useState<CaptionFrameUpdate | null>(null);
   const [dragging, setDragging] = useState(false);
-  const playbackPositionMs = useMediaPlaybackClock(videoRef, playing, positionMs);
   const position = dragPosition ?? resizePreview?.position ?? preferences.position;
   const frameSize = resizePreview?.frameSize ?? preferences.frameSize;
   const renderedPosition = fullscreen
@@ -148,7 +146,8 @@ export function PlayerCaptionStack({
       ) : null}
       <div className="caption-copy">
         {(mode === "original" || mode === "bilingual") && original ? (
-          <KaraokeCaptionLine segment={original} positionMs={playbackPositionMs} enabled={preferences.enabled} highlightColor={preferences.highlightColor} language={originalLanguage} />
+          <KaraokeCaptionLine segment={original} positionMs={positionMs} videoRef={videoRef} playing={playing}
+            enabled={preferences.enabled} highlightColor={preferences.highlightColor} language={originalLanguage} />
         ) : null}
         {(mode === "translation" || mode === "bilingual") && translation ? (
           <p className="caption-line translation" lang="zh-CN">

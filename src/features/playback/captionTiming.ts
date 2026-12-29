@@ -102,7 +102,10 @@ export function getTimedCaptionWords(
   positionMs: number,
 ): TimedCaptionWord[] | null {
   const units = getTimedUnits(segment);
-  if (!units.length) return null;
+  return units.length ? wordsAt(units, positionMs) : null;
+}
+
+function wordsAt(units: TimedUnit[], positionMs: number): TimedCaptionWord[] {
   return units.map(({ word }) => {
     if (positionMs >= word.endMs) {
       return { ...word, state: "spoken" as const, progress: 1 };
@@ -125,21 +128,29 @@ export function getTimedCaptionFragments(
   segment: SubtitleSegment,
   positionMs: number,
 ): TimedCaptionFragment[] | null {
+  return prepareCaptionTiming(segment)?.(positionMs) ?? null;
+}
+
+export function prepareCaptionTiming(segment: SubtitleSegment) {
   const units = getTimedUnits(segment);
   if (!units.length) return null;
-  const timedWords = getTimedCaptionWords(segment, positionMs)!;
+  return (positionMs: number) => fragmentsAt(segment.text, units, positionMs);
+}
+
+function fragmentsAt(text: string, units: TimedUnit[], positionMs: number) {
+  const timedWords = wordsAt(units, positionMs);
   const fragments: TimedCaptionFragment[] = [];
   let cursor = 0;
   units.forEach(({ start, end }, index) => {
     if (start > cursor) {
-      fragments.push({ kind: "plain", key: `plain:${cursor}`, text: segment.text.slice(cursor, start) });
+      fragments.push({ kind: "plain", key: `plain:${cursor}`, text: text.slice(cursor, start) });
     }
     const word = timedWords[index];
-    fragments.push({ kind: "timed", key: `word:${word.ordinal}:${word.startMs}`, text: segment.text.slice(start, end), word });
+    fragments.push({ kind: "timed", key: `word:${word.ordinal}:${word.startMs}`, text: text.slice(start, end), word });
     cursor = end;
   });
-  if (cursor < segment.text.length) {
-    fragments.push({ kind: "plain", key: `plain:${cursor}`, text: segment.text.slice(cursor) });
+  if (cursor < text.length) {
+    fragments.push({ kind: "plain", key: `plain:${cursor}`, text: text.slice(cursor) });
   }
   return fragments;
 }

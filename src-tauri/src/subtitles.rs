@@ -1275,83 +1275,6 @@ fn persist_import(
     get_subtitle_version(store, project_id, &version_id)
 }
 
-fn load_segments(
-    connection: &rusqlite::Connection,
-    version_id: &str,
-) -> Result<Vec<SubtitleSegment>, SubtitleError> {
-    let mut statement = connection.prepare(
-        "SELECT
-            id, COALESCE(lineage_id, id), source_segment_id, ordinal,
-            start_ms, end_ms, text, confidence, issue_kind
-         FROM subtitle_segments
-         WHERE version_id = ?1
-         ORDER BY ordinal ASC",
-    )?;
-    let mut segments = statement
-        .query_map(params![version_id], |row| {
-            let ordinal = row.get::<_, i64>(3)?;
-            let ordinal = usize::try_from(ordinal).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    3,
-                    rusqlite::types::Type::Integer,
-                    Box::new(error),
-                )
-            })?;
-            Ok(SubtitleSegment {
-                id: row.get(0)?,
-                lineage_id: row.get(1)?,
-                source_segment_id: row.get(2)?,
-                ordinal,
-                start_ms: row.get(4)?,
-                end_ms: row.get(5)?,
-                text: row.get(6)?,
-                confidence: row.get(7)?,
-                issue_kind: row.get(8)?,
-                words: Vec::new(),
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(StoreError::from)
-        .map_err(SubtitleError::from)?;
-    for segment in &mut segments {
-        segment.words = load_words(connection, &segment.id)?;
-    }
-    Ok(segments)
-}
-
-fn load_words(
-    connection: &rusqlite::Connection,
-    segment_id: &str,
-) -> Result<Vec<SubtitleWord>, SubtitleError> {
-    let mut statement = connection.prepare(
-        "SELECT ordinal, start_ms, end_ms, text, confidence
-         FROM subtitle_words
-         WHERE segment_id = ?1
-         ORDER BY ordinal ASC",
-    )?;
-    statement
-        .query_map(params![segment_id], |row| {
-            let ordinal = row.get::<_, i64>(0)?;
-            let ordinal = usize::try_from(ordinal).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    0,
-                    rusqlite::types::Type::Integer,
-                    Box::new(error),
-                )
-            })?;
-            Ok(SubtitleWord {
-                ordinal,
-                start_ms: row.get(1)?,
-                end_ms: row.get(2)?,
-                text: row.get(3)?,
-                confidence: row.get(4)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(StoreError::from)
-        .map_err(Into::into)
-}
-
 struct ParsedSubtitle {
     format: SubtitleFileFormat,
     source_sha256: String,
@@ -1775,6 +1698,7 @@ fn now_ms() -> Result<i64, StoreError> {
 #[cfg(test)]
 mod tests {
     mod read_tests;
+    mod segment_reads;
     mod metadata_page_tests;
     mod metadata_benchmark;
     mod current_track_tests;

@@ -1,5 +1,58 @@
-use super::{SubtitleError, SubtitleVersion, load_segments};
+use super::{SubtitleError, SubtitleSegment, SubtitleVersion, SubtitleWord};
 use crate::store::ProjectStore;
+
+pub(super) const SEGMENT_QUERY: &str =
+    "SELECT s.id, COALESCE(s.lineage_id, s.id), s.source_segment_id, s.ordinal,
+            s.start_ms, s.end_ms, s.text, s.confidence, s.issue_kind,
+            w.ordinal, w.start_ms, w.end_ms, w.text, w.confidence
+     FROM subtitle_segments s
+     LEFT JOIN subtitle_words w ON w.segment_id = s.id
+     WHERE s.version_id = ?1
+     ORDER BY s.ordinal, w.ordinal";
+
+fn ordinal(value: i64, column: usize) -> rusqlite::Result<usize> {
+    usize::try_from(value).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Integer, Box::new(error))
+    })
+}
+
+pub(super) fn load_segments(
+    connection: &rusqlite::Connection,
+    version_id: &str,
+) -> Result<Vec<SubtitleSegment>, SubtitleError> {
+    let mut statement = connection.prepare_cached(SEGMENT_QUERY)?;
+    let mut rows = statement.query([version_id])?;
+    let mut segments: Vec<SubtitleSegment> = Vec::new();
+    while let Some(row) = rows.next()? {
+        // Ordinals are unique within a version but need not be contiguous.
+        let index = ordinal(row.get(3)?, 3)?;
+        if segments.last().is_none_or(|s| s.ordinal != index) {
+            segments.push(SubtitleSegment {
+                id: row.get(0)?,
+                lineage_id: row.get(1)?,
+                source_segment_id: row.get(2)?,
+                ordinal: index,
+                start_ms: row.get(4)?,
+                end_ms: row.get(5)?,
+                text: row.get(6)?,
+                confidence: row.get(7)?,
+                issue_kind: row.get(8)?,
+                words: Vec::new(),
+            });
+        }
+        if let Some(word_index) = row.get::<_, Option<i64>>(9)? {
+            let segment = segments.last_mut().expect("current subtitle segment");
+            segment.words.push(SubtitleWord {
+                ordinal: ordinal(word_index, 9)?,
+                start_ms: row.get(10)?,
+                end_ms: row.get(11)?,
+                text: row.get(12)?,
+                confidence: row.get(13)?,
+            });
+        }
+    }
+    Ok(segments)
+}
 
 pub fn list_subtitle_versions(
     store: &ProjectStore,

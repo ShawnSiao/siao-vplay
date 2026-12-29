@@ -1,9 +1,12 @@
-import type { CSSProperties } from "react";
+import { useMemo, type CSSProperties, type RefObject } from "react";
 import type { SubtitleSegment } from "../../types";
-import { getTimedCaptionFragments } from "./captionTiming";
+import { prepareCaptionTiming } from "./captionTiming";
+import { useMediaPlaybackClock } from "./useMediaPlaybackClock";
 
 type KaraokeCaptionLineProps = {
   segment: SubtitleSegment;
+  videoRef?: RefObject<HTMLVideoElement | null>;
+  playing?: boolean;
   positionMs: number;
   enabled: boolean;
   highlightColor: string;
@@ -12,12 +15,16 @@ type KaraokeCaptionLineProps = {
 
 export function KaraokeCaptionLine({
   segment,
+  videoRef,
+  playing = false,
   positionMs,
   enabled,
   highlightColor,
   language,
 }: KaraokeCaptionLineProps) {
-  const fragments = enabled ? getTimedCaptionFragments(segment, positionMs) : null;
+  const timing = useMemo(() => enabled ? prepareCaptionTiming(segment) : null, [enabled, segment]);
+  const clock = useMediaPlaybackClock(videoRef, playing && timing !== null, positionMs);
+  const fragments = timing?.(clock);
   return (
     <p className="caption-line original" lang={language}>
       {fragments

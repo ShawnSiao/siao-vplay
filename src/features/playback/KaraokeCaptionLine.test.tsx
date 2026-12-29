@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SubtitleSegment } from "../../types";
 import { KaraokeCaptionLine } from "./KaraokeCaptionLine";
 
@@ -20,6 +20,27 @@ const segment: SubtitleSegment = {
 };
 
 describe("KaraokeCaptionLine", () => {
+  it("subscribes only while playing an aligned line and keeps the clock across ordinary time updates", () => {
+    const video = document.createElement("video");
+    const request = vi.fn(() => 42);
+    const cancel = vi.fn();
+    Object.assign(video, { requestVideoFrameCallback: request, cancelVideoFrameCallback: cancel });
+    const props = { segment, videoRef: { current: video }, playing: true, enabled: true, highlightColor: "#fb923c", positionMs: 0 };
+    const { rerender, unmount } = render(<KaraokeCaptionLine {...props} enabled={false} />);
+    rerender(<KaraokeCaptionLine {...props} segment={{ ...segment, words: [] }} />);
+    rerender(<KaraokeCaptionLine {...props} segment={{ ...segment, text: "different" }} />);
+    rerender(<KaraokeCaptionLine {...props} playing={false} />);
+    expect(request).not.toHaveBeenCalled();
+    rerender(<KaraokeCaptionLine {...props} />);
+    rerender(<KaraokeCaptionLine {...props} positionMs={250} />);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(cancel).not.toHaveBeenCalled();
+    rerender(<KaraokeCaptionLine {...props} enabled={false} />);
+    expect(cancel).toHaveBeenCalledWith(42);
+    unmount();
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   it("adds a non-color cue and configured partial gradient to the current word", () => {
     const { container } = render(<KaraokeCaptionLine segment={segment} positionMs={500} enabled highlightColor="#fb923c" />);
     const current = container.querySelector(".caption-word.current");
