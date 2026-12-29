@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "incremental_tests.rs"]
+mod incremental;
+
 #[test]
 fn pending_translation_blocks_only_its_own_video() {
     let f = crate::translation::fixture::TranslationFixture::new();
@@ -74,8 +77,8 @@ fn worker_launch_failure_releases_project_and_leaves_task_retryable() {
     assert_eq!(failed.status, "failed");
     assert_eq!(failed.error_code.as_deref(), Some("summary_worker_start_failed"));
     assert_eq!(failed.chunks[0].status, "completed");
-    assert_eq!(SummaryResultRepository::new(&store).completed_chunk_results(&task.id)
-        .unwrap()[0].overview, "completed chunk");
+    assert_eq!(SummaryResultRepository::new(&store).reusable_chunks(&task.id)
+        .unwrap()[&task.chunks[0].id].overview, "completed chunk");
     let deleting = crate::project_operations::Deletion::acquire(&store, &task.project_id).unwrap();
     drop(deleting);
     repository.claim_for_execution(&task.id).unwrap();

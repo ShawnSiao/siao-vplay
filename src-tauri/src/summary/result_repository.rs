@@ -66,24 +66,25 @@ impl<'a> SummaryResultRepository<'a> {
         Ok(())
     }
 
-    pub(crate) fn completed_chunk_results(
+    pub(crate) fn reusable_chunks(
         &self,
         task_id: &str,
-    ) -> Result<Vec<SummaryResult>, StoreError> {
+    ) -> Result<std::collections::HashMap<String, SummaryResult>, StoreError> {
         let connection = self.store.connect()?;
-        let mut statement = connection.prepare(
-            "SELECT result_json FROM summary_chunks
-             WHERE task_id = ?1 AND status = 'completed' ORDER BY ordinal",
-        )?;
-        let rows = statement
-            .query_map(params![task_id], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows.into_iter()
-            .map(|json| {
-                serde_json::from_str(&json)
-                    .map_err(|error| StoreError::Validation(error.to_string()))
-            })
-            .collect()
+        let mut statement = connection.prepare(include_str!("reusable_chunks.sql"))?;
+        let mut rows = statement.query([task_id])?;
+        let mut candidates = std::collections::HashMap::new();
+        while let Some(row) = rows.next()? {
+            let (Ok(json), Ok(hash)) = (row.get_ref(1)?.as_str(), row.get_ref(2)?.as_str()) else {
+                continue;
+            };
+            if hash == format!("{:x}", Sha256::digest(json.as_bytes()))
+                && let Ok(result) = serde_json::from_str(json)
+            {
+                candidates.insert(row.get(0)?, result);
+            }
+        }
+        Ok(candidates)
     }
 
     pub(crate) fn save_summary(

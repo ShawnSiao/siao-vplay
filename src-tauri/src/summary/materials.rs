@@ -96,9 +96,13 @@ pub(crate) fn prepare(
     let manifest_bytes =
         serde_json::to_vec(&manifest).map_err(|error| StoreError::Validation(error.to_string()))?;
     let manifest_sha = digest(&manifest_bytes);
+    let by_id = segments
+        .iter()
+        .map(|segment| (&segment.id, segment))
+        .collect::<BTreeMap<_, _>>();
     let chunk_materials = plans
         .iter()
-        .map(|chunk| digest_chunk(chunk, &segments))
+        .map(|chunk| digest_chunk(chunk, &by_id))
         .collect::<Result<Vec<_>, _>>()?;
     let chunks = plans
         .iter()
@@ -215,11 +219,10 @@ fn authorized_segments(
         .collect()
 }
 
-fn digest_chunk(chunk: &PlannedChunk, segments: &[SubtitleSegment]) -> Result<String, StoreError> {
-    let by_id = segments
-        .iter()
-        .map(|segment| (&segment.id, segment))
-        .collect::<BTreeMap<_, _>>();
+fn digest_chunk(
+    chunk: &PlannedChunk,
+    by_id: &BTreeMap<&String, &SubtitleSegment>,
+) -> Result<String, StoreError> {
     let material = chunk
         .context_segment_ids
         .iter()

@@ -234,7 +234,7 @@ mod tests {
         let cancelled = cancel_task(&store, &task.id).unwrap();
         assert_eq!(cancelled.status, "cancelled");
         assert_eq!(cancelled.chunks[0].status, "completed");
-        assert_eq!(results.completed_chunk_results(&task.id).unwrap()[0].overview, "completed chunk");
+        assert_eq!(results.reusable_chunks(&task.id).unwrap()[&task.chunks[0].id].overview, "completed chunk");
         assert!(repository.claim_for_execution(&task.id).is_err());
         assert_eq!(cancel_task(&store, &task.id).unwrap().status, "cancelled");
     }

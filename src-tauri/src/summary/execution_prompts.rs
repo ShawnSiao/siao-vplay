@@ -28,16 +28,31 @@ fn cue_json(material: &[&SubtitleSegment]) -> Result<String, StoreError> {
 pub(crate) fn chunk(
     task: &SummaryTask,
     ordinal: usize,
-    material: &[&SubtitleSegment],
+    context: &[&SubtitleSegment],
+    body: &[&SubtitleSegment],
 ) -> Result<String, StoreError> {
-    let json = cue_json(material)?;
+    let context = cue_json(context)?;
+    let body = cue_json(body)?;
+    let number = ordinal + 1;
     Ok(format!(
-        "{}\n\n分析模式：{:?}\n这是第 {} 个字幕分块。前置字幕仅为理解上下文，不计入本块覆盖率。\n\n必须输出 formatVersion=2，coveredChunkOrdinals 只能是 [{}]。不要把字幕逐句改写成列表，也不要生成泛泛的一句话摘要。请保留足够细节供最终长文综合：\n1. speakerNarrative 按讲述顺序写清楚讲者或人物具体说了什么、如何推进论述；\n2. coreConcepts 解释术语含义、作用及相互关系；\n3. principlesOrArchitecture 记录机制步骤、组件职责、数据流或因果关系；\n4. examplesAndScenarios 提取视频中的例子、类比、演示和适用场景；\n5. designTradeoffs 提取限制、取舍、反例和未解决问题；\n6. 每个正文段落应形成完整解释，并引用本块有效字幕 ID。未出现的类别返回空数组，不得编造。\n\n授权字幕 JSON：\n{}",
-        task.prompt_snapshot.composed_prompt,
-        task.analysis_mode,
-        ordinal + 1,
-        ordinal + 1,
-        json
+        r#"{}
+
+分析模式：{:?}
+这是第 {number} 个字幕分块。前置字幕仅为理解上下文，不计入本块覆盖率。
+
+必须输出 formatVersion=2，coveredChunkOrdinals 只能是 [{number}]。不要把字幕逐句改写成列表，也不要生成泛泛的一句话摘要。请保留足够细节供最终长文综合。
+1. speakerNarrative 按讲述顺序写清楚讲者或人物具体说了什么、如何推进论述。
+2. coreConcepts 解释术语含义、作用及相互关系。
+3. principlesOrArchitecture 记录机制步骤、组件职责、数据流或因果关系。
+4. examplesAndScenarios 提取视频中的例子、类比、演示和适用场景。
+5. designTradeoffs 提取限制、取舍、反例和未解决问题。
+6. 每个正文段落应形成完整解释，并引用本块正文字幕 ID。未出现的类别返回空数组，不得编造。
+
+前置上下文 JSON：
+{context}
+本块正文 JSON：
+{body}"#,
+        task.prompt_snapshot.composed_prompt, task.analysis_mode
     ))
 }
 

@@ -128,51 +128,54 @@ fn execute_with_request(store: &ProjectStore, task_id: &str, mut request: impl F
         .iter()
         .map(|segment| (segment.id.clone(), segment))
         .collect::<HashMap<_, _>>();
+    let cues = |ids: &[String]| ids.iter().map(|id| by_id[id]).collect::<Vec<_>>();
+    let results = SummaryResultRepository::new(store);
+    let mut candidates = results.reusable_chunks(task_id)?;
     let total = task.chunks.len();
-    for chunk in task
-        .chunks
-        .iter()
-        .filter(|chunk| chunk.status != "completed")
-    {
-        let allowed = chunk
-            .segment_ids
-            .iter()
-            .chain(&chunk.context_segment_ids)
-            .cloned()
-            .collect::<HashSet<_>>();
-        let material = chunk
-            .context_segment_ids
-            .iter()
-            .chain(&chunk.segment_ids)
-            .filter_map(|id| by_id.get(id).copied())
-            .collect::<Vec<_>>();
-        SummaryResultRepository::new(store).begin_chunk(&chunk.id)?;
-        let prompt = execution_prompts::chunk(&task, chunk.ordinal, &material)?;
+    let mut chunk_results = Vec::with_capacity(total);
+    for chunk in &task.chunks {
         let images = materials
             .frames
             .iter()
             .filter(|frame| frame.metadata.ordinal == chunk.ordinal)
             .cloned()
-            .collect();
-        let raw = request(
-            store,
-            &task,
-            &format!("chunk-{}", chunk.ordinal),
-            Some(&chunk.id),
-            images,
-            prompt,
-            4_096,
-        )?;
-        if tasks.get(task_id)?.cancel_requested {
-            tasks.finish_cancelled(task_id)?;
-            return Ok(());
+            .collect::<Vec<_>>();
+        let timestamps = images.iter().map(|frame| frame.metadata.timestamp_ms).collect();
+        let body_ids = chunk.segment_ids.iter().cloned().collect();
+        let validate = |result: &SummaryResult| validate_chunk_result(
+            result, &body_ids, &chunk.context_segment_ids, &timestamps,
+            task.playback_cutoff_ms, chunk.ordinal,
+        );
+        let saved = candidates.remove(&chunk.id).filter(|result| validate(result).is_ok());
+        let result = if let Some(result) = saved {
+            if chunk.status != "completed" {
+                results.save_chunk(&chunk.id, &result)?;
+            }
+            result
+        } else {
+            results.begin_chunk(&chunk.id)?;
+            let prompt = execution_prompts::chunk(
+                &task, chunk.ordinal, &cues(&chunk.context_segment_ids), &cues(&chunk.segment_ids),
+            )?;
+            let raw = request(
+                store, &task, &format!("chunk-{}", chunk.ordinal), Some(&chunk.id),
+                images, prompt, 4_096,
+            )?;
+            if tasks.cancellation_requested(task_id)? {
+                tasks.finish_cancelled(task_id)?;
+                return Ok(());
+            }
+            let result = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+                .map_err(|error| StoreError::Validation(format!("分块结果 JSON 无效：{error}")))?;
+            validate(&result)?;
+            results.save_chunk(&chunk.id, &result)?;
+            result
+        };
+        chunk_results.push(result);
+        if chunk.status != "completed" {
+            let progress = chunk_results.len() as f64 / (total + 1) as f64;
+            tasks.set_task_state(task_id, "running", "analyzing_chunks", progress)?;
         }
-        let result: SummaryResult = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
-            .map_err(|error| StoreError::Validation(format!("分块结果 JSON 无效：{error}")))?;
-        validate_chunk_result(&result, &allowed, &materials.frames.iter().filter(|frame| frame.metadata.ordinal == chunk.ordinal).map(|frame| frame.metadata.timestamp_ms).collect(), task.playback_cutoff_ms, chunk.ordinal)?;
-        SummaryResultRepository::new(store).save_chunk(&chunk.id, &result)?;
-        let progress = (chunk.ordinal + 1) as f64 / (total + 1) as f64;
-        tasks.set_task_state(task_id, "running", "analyzing_chunks", progress)?;
     }
     task = tasks.get(task_id)?;
     tasks.set_task_state(
@@ -181,10 +184,6 @@ fn execute_with_request(store: &ProjectStore, task_id: &str, mut request: impl F
         "synthesizing",
         total as f64 / (total + 1) as f64,
     )?;
-    let chunk_results = SummaryResultRepository::new(store).completed_chunk_results(task_id)?;
-    if chunk_results.len() != total {
-        return Err(StoreError::Validation("并非所有总结分块均已通过校验".to_owned()).into());
-    }
     let final_prompt = execution_prompts::final_synthesis(&task, &chunk_results)?;
     let raw = request(
         store,
@@ -195,7 +194,7 @@ fn execute_with_request(store: &ProjectStore, task_id: &str, mut request: impl F
         final_prompt,
         12_288,
     )?;
-    if tasks.get(task_id)?.cancel_requested {
+    if tasks.cancellation_requested(task_id)? {
         tasks.finish_cancelled(task_id)?;
         return Ok(());
     }

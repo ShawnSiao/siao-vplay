@@ -5,12 +5,14 @@ use crate::store::StoreError;
 
 pub(crate) fn validate_chunk_result(
     result: &SummaryResult,
-    allowed_subtitle_ids: &HashSet<String>,
+    body_ids: &HashSet<String>,
+    context_ids: &[String],
     allowed_frame_timestamps: &HashSet<i64>,
     cutoff_ms: Option<i64>,
     chunk_ordinal: usize,
 ) -> Result<(), StoreError> {
-    validate_common(result, allowed_subtitle_ids, allowed_frame_timestamps, cutoff_ms)?;
+    let allowed = body_ids.iter().chain(context_ids).cloned().collect();
+    validate_common(result, &allowed, allowed_frame_timestamps, cutoff_ms)?;
     if result.format_version != 2 || result.covered_chunk_ordinals != vec![chunk_ordinal + 1] {
         return Err(StoreError::Validation(
             "分块总结必须声明当前分块覆盖标记".to_owned(),
@@ -21,7 +23,17 @@ pub(crate) fn validate_chunk_result(
             "分块总结缺少讲述内容或时间脉络".to_owned(),
         ));
     }
-    let minimum = if allowed_subtitle_ids.len() > 1 {
+    if !all_sections(result)
+        .iter()
+        .flat_map(|section| &section.evidence)
+        .flat_map(|evidence| &evidence.subtitle_ids)
+        .any(|id| body_ids.contains(id))
+    {
+        return Err(StoreError::Validation(
+            "分块总结必须引用本块正文字幕，前置上下文不能代替正文".to_owned(),
+        ));
+    }
+    let minimum = if body_ids.len() > 1 {
         120
     } else {
         20
@@ -269,20 +281,35 @@ mod tests {
     }
 
     #[test]
+    fn trailing_body_length_and_evidence_are_independent_of_the_context() {
+        let ids = HashSet::from(["tail".to_string()]);
+        let mut result = detailed_result("tail");
+        result.core_concepts.clear();
+        result.principles_or_architecture.clear();
+        result.examples_and_scenarios.clear();
+        result.design_tradeoffs.clear();
+        result.speaker_narrative[0].body = "正文说明".repeat(5);
+        for count in 0..=2 {
+            let context = vec!["previous".to_string(); count];
+            assert!(validate_chunk_result(&result, &ids, &context, &HashSet::new(), None, 0).is_ok());
+        }
+    }
+
+    #[test]
     fn rejects_unprovided_frames_even_when_before_the_playback_cutoff() {
         let ids = HashSet::from(["past".into()]);
         let allowed = HashSet::from([500]);
         for timestamp in [-1, 400, 600] {
             let mut result = detailed_result("past");
             result.speaker_narrative[0].evidence[0].frame_timestamps_ms = vec![timestamp];
-            assert!(validate_chunk_result(&result, &ids, &allowed, Some(1000), 0).is_err(), "accepted unprovided frame {timestamp}");
+            assert!(validate_chunk_result(&result, &ids, &[], &allowed, Some(1000), 0).is_err(), "accepted unprovided frame {timestamp}");
             assert!(validate_final_result(&result, &ids, &allowed, Some(1000), &[ids.clone()], true, AnalysisMode::ScienceTechnology).is_err());
         }
         let mut result = detailed_result("past");
         result.speaker_narrative[0].evidence[0].frame_timestamps_ms = vec![500];
-        assert!(validate_chunk_result(&result, &ids, &allowed, Some(1000), 0).is_ok());
+        assert!(validate_chunk_result(&result, &ids, &[], &allowed, Some(1000), 0).is_ok());
         assert!(validate_final_result(&result, &ids, &allowed, Some(1000), &[ids.clone()], true, AnalysisMode::ScienceTechnology).is_ok());
-        assert!(validate_chunk_result(&result, &ids, &HashSet::new(), Some(1000), 0).is_err());
+        assert!(validate_chunk_result(&result, &ids, &[], &HashSet::new(), Some(1000), 0).is_err());
     }
 
     #[test]

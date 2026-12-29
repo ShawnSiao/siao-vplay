@@ -9,7 +9,10 @@ use crate::{
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, fs, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fs, path::Path, sync::Arc,
+};
 
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
@@ -95,6 +98,8 @@ pub(crate) fn load_subtitle_evidence(store: &ProjectStore, task: &SummaryTask) -
 pub(crate) fn load(store: &ProjectStore, task: &SummaryTask) -> Result<VerifiedMaterials, StoreError> {
     let directory = SummaryTaskRepository::new(store).materials_directory(&task.id);
     let manifest = load_manifest(store, task)?;
+    let by_id = manifest.segments.iter().map(|segment| (&segment.id, segment))
+        .collect::<HashMap<_, _>>();
     let connection = store.connect()?;
     let mut query = connection.prepare("SELECT ordinal, frame_manifest_json, material_sha256 FROM summary_chunks WHERE task_id = ?1 ORDER BY ordinal")?;
     let rows = query.query_map([&task.id], |row| {
@@ -109,15 +114,15 @@ pub(crate) fn load(store: &ProjectStore, task: &SummaryTask) -> Result<VerifiedM
         let (ordinal, json, expected_hash) = row?;
         let chunk = task
             .chunks
-            .iter()
-            .find(|chunk| chunk.ordinal == ordinal)
+            .get(ordinal)
+            .filter(|chunk| chunk.ordinal == ordinal)
             .ok_or_else(|| invalid("总结分块关联不一致"))?;
         let segments = chunk
             .context_segment_ids
             .iter()
             .chain(&chunk.segment_ids)
-            .filter_map(|id| manifest.segments.iter().find(|segment| &segment.id == id))
-            .collect::<Vec<_>>();
+            .map(|id| by_id.get(id).copied().ok_or_else(|| invalid("总结分块引用的字幕缺失")))
+            .collect::<Result<Vec<_>, _>>()?;
         if digest(&serde_json::to_vec(&segments).map_err(|_| invalid("总结分块无效"))?)
             != expected_hash
         {

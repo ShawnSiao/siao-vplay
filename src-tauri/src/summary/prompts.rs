@@ -5,7 +5,8 @@ use sha2::{Digest, Sha256};
 use super::model::{AnalysisPromptTemplate, AnalysisTaskType, PromptSnapshot};
 use crate::store::StoreError;
 
-pub(crate) const SYSTEM_RULES_VERSION: &str = "siaovplay-analysis-rules-v2";
+const UNDERSTANDING_RULES_VERSION: &str = "siaovplay-analysis-rules-v2";
+const SUMMARY_RULES_VERSION: &str = "siaovplay-analysis-rules-v3";
 pub(crate) const MAX_TEMPLATE_NAME_CHARS: usize = 80;
 pub(crate) const MAX_TEMPLATE_REQUIREMENTS_CHARS: usize = 8_000;
 pub(crate) const MAX_ONE_TIME_REQUIREMENTS_CHARS: usize = 4_000;
@@ -111,9 +112,9 @@ pub(crate) fn compose_prompt_snapshot(
         one_time_requirements,
         MAX_ONE_TIME_REQUIREMENTS_CHARS,
     )?;
-    let task_label = match template.task_type {
-        AnalysisTaskType::Understanding => "当前场景理解",
-        AnalysisTaskType::Summary => "视频总结",
+    let (task_label, system_rules_version) = match template.task_type {
+        AnalysisTaskType::Understanding => ("当前场景理解", UNDERSTANDING_RULES_VERSION),
+        AnalysisTaskType::Summary => ("视频总结", SUMMARY_RULES_VERSION),
     };
     let template_json = serde_json::to_string(&template.custom_requirements)
         .map_err(|error| StoreError::Validation(format!("提示词序列化失败：{error}")))?;
@@ -125,7 +126,7 @@ pub(crate) fn compose_prompt_snapshot(
     let payload = SnapshotPayload {
         schema_version: 1,
         task_type: template.task_type,
-        system_rules_version: SYSTEM_RULES_VERSION,
+        system_rules_version,
         template_id: &template.id,
         template_name: &template.name,
         base_template_id: &template.base_template_id,
@@ -139,7 +140,7 @@ pub(crate) fn compose_prompt_snapshot(
     Ok(PromptSnapshot {
         schema_version: 1,
         task_type: template.task_type,
-        system_rules_version: SYSTEM_RULES_VERSION.to_owned(),
+        system_rules_version: system_rules_version.to_owned(),
         template_id: template.id.clone(),
         template_name: template.name.clone(),
         base_template_id: template.base_template_id.clone(),
