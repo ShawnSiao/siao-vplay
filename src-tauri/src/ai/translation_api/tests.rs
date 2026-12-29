@@ -174,11 +174,29 @@ fn modified_source_material_is_rejected_before_any_request() {
 }
 
 #[test]
+fn stale_project_media_or_tracks_never_spend_a_request() {
+    for (mutation, code) in [
+        ("UPDATE projects SET revision = revision + 1", "project_changed"),
+        ("UPDATE subtitle_tracks SET current_version_id = NULL WHERE role = 'original'", "project_changed"),
+        ("UPDATE agent_tasks SET base_translation_version_id = source_version_id", "project_changed"),
+        ("UPDATE media_sources SET source_sha256 = NULL", "media_changed"),
+    ] {
+        let (fixture, task) = prepared();
+        assert_eq!(fixture.store.connect().unwrap().execute(mutation, []).unwrap(), 1);
+        let error = execution::run_with(&fixture.store, &task.id, |_, _| {
+            panic!("stale translation reached the provider after {mutation}")
+        }).unwrap_err().command_error();
+        assert_eq!(error.code, code, "{mutation}");
+    }
+}
+
+#[test]
 fn project_revision_changed_during_api_request_rejects_final_application() {
     let (fixture, task) = prepared();
-    let mut changed = false;
+    let mut calls = 0;
     let result = execution::run_with(&fixture.store, &task.id, |prompt, _| {
-        if !changed {
+        calls += 1;
+        if calls == 2 {
             fixture
                 .store
                 .connect()
@@ -188,10 +206,10 @@ fn project_revision_changed_during_api_request_rejects_final_application() {
                     [&fixture.project_id],
                 )
                 .unwrap();
-            changed = true;
         }
         Ok(translated(prompt).to_string())
     });
+    assert_eq!(calls, 2);
     assert!(result.is_err());
     let reopened = crate::store::ProjectStore::open(fixture.store.database_path()).unwrap();
     assert!(

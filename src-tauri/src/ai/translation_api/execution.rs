@@ -8,7 +8,7 @@ use super::super::{
 };
 use super::{
     policy,
-    repository::{self, Receiver, Segment},
+    repository::{self, Receiver},
 };
 use crate::{
     agent_result,
@@ -76,16 +76,10 @@ pub(super) fn run_with(
     let task = translation::get_translation_task(store, id)?;
     let segments = repository::segments(store, id)?;
     let batches = repository::batches(store, id)?;
-    let all_ids = batches
-        .iter()
-        .flat_map(|batch| batch.segment_ids.iter())
-        .collect::<Vec<_>>();
-    if all_ids
-        != segments
-            .iter()
-            .map(|segment| &segment.id)
-            .collect::<Vec<_>>()
-        || all_ids.len() != task.segment_count
+    if segments.len() != task.segment_count
+        || batches.iter().any(|batch| batch.segment_ids.is_empty())
+        || segments.iter().map(|segment| &segment.id).ne(&task.authorized_segment_ids)
+        || batches.iter().flat_map(|batch| &batch.segment_ids).ne(&task.authorized_segment_ids)
     {
         return Err(repository::invalid("翻译批次没有完整覆盖已授权字幕"));
     }
@@ -100,10 +94,9 @@ pub(super) fn run_with(
         let raw = match &batch.result {
             Some(result) => result.clone(),
             None => {
-                let selected = segments
-                    .iter()
-                    .filter(|segment| batch.segment_ids.contains(&segment.id))
-                    .collect::<Vec<&Segment>>();
+                translation::baseline::verify(store, &task)?;
+                let start = accepted.len();
+                let selected = &segments[start..start + batch.segment_ids.len()];
                 let prompt = json!({"protocolVersion": task.protocol_version, "taskId": id,
                     "sourceVersionId": task.source_version_id, "sourceLanguageCode": task.source_language_code,
                     "targetLanguageCode": task.target_language_code, "segments": selected,

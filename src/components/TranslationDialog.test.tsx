@@ -24,14 +24,22 @@ const source = { id: "source-1", projectId: "project-1", languageCode: "ja", seg
 const completed = { ...createTranslationTask(source.projectId, source), status: "completed" as const, outputVersionId: "translated-1" };
 beforeEach(() => { vi.clearAllMocks(); mocks.list.mockResolvedValue([completed]); });
 
-it("offers a new task instead of retrying a changed project baseline", async () => {
-  mocks.list.mockResolvedValue([{ ...completed, status: "failed", handoffKind: "api", outputVersionId: null, errorCode: "project_changed", errorMessage: "项目已变化" }]);
+it.each(["project_changed", "media_changed"])("offers a new task instead of retrying a changed baseline (%s)", async errorCode => {
+  mocks.list.mockResolvedValue([{ ...completed, status: "failed", handoffKind: "api", outputVersionId: null, errorCode, errorMessage: "项目已变化" }]);
   render(<TranslationDialog projectId={source.projectId} sourceVersion={source} translationVersions={[]} onClose={vi.fn()} onPrepareOriginal={vi.fn()} onTaskCompleted={vi.fn()} />);
   await screen.findByText("项目已变化");
   expect(screen.queryByRole("button", { name: "重试未完成批次" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "重新准备翻译" }));
   expect(await screen.findByRole("button", { name: "准备翻译材料" })).toBeInTheDocument();
   expect(mocks.prepare).not.toHaveBeenCalled();
+});
+
+it("does not promise automated batch recovery for cancelled manual handoffs", async () => {
+  mocks.list.mockResolvedValue([{ ...completed, status: "cancelled", handoffKind: "manual", outputVersionId: null }]);
+  render(<TranslationDialog projectId={source.projectId} sourceVersion={source} translationVersions={[]} onClose={vi.fn()} onPrepareOriginal={vi.fn()} onTaskCompleted={vi.fn()} />);
+  await screen.findByRole("button", { name: "改用其他方式" });
+  expect(screen.queryByText(/将从首个未完成/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "继续本机翻译" })).not.toBeInTheDocument();
 });
 
 it("lets an invalidated manual handoff return to preparation", async () => {

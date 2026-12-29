@@ -1,3 +1,5 @@
+pub(crate) mod baseline;
+mod pairing;
 #[cfg(test)]
 mod wire_schema;
 use std::{
@@ -17,7 +19,7 @@ use uuid::Uuid;
 use crate::{
     agent_result,
     store::{ProjectStore, StoreError},
-    subtitles::{self, SubtitleCue, SubtitleError, SubtitleSegment, SubtitleVersion},
+    subtitles::{self, SubtitleCue, SubtitleError, SubtitleVersion},
     translation_language::normalize_language_code,
 };
 
@@ -283,7 +285,7 @@ pub fn prepare_translation_task(
         value => return Err(TranslationError::InvalidHandoff(value.to_owned())),
     };
     let project = store.get_project(&project_id)?;
-    let source = current_original_subtitle(store, &project.id)?;
+    let mut source = current_original_subtitle(store, &project.id)?;
     let current_media_sha256 = project
         .media_source
         .source_sha256
@@ -323,72 +325,26 @@ pub fn prepare_translation_task(
     if active_exists {
         return Err(TranslationError::ActiveTaskExists);
     }
+    let base_translation_version_id = connection
+        .query_row(
+            "SELECT current_version_id FROM subtitle_tracks
+             WHERE project_id = ?1 AND role = 'translation' AND language_code = ?2",
+            params![project.id, target_language_code],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+    let original_count = source.segments.len();
+    pairing::select(
+        &connection,
+        &mut source,
+        segment_ids.as_deref().unwrap_or_default(),
+        base_translation_version_id.as_deref(),
+    )?;
     drop(connection);
-
-    let requested_ids = segment_ids.unwrap_or_default();
-    let authorized_ids = if requested_ids.is_empty() {
-        source
-            .segments
-            .iter()
-            .map(|segment| segment.id.clone())
-            .collect::<Vec<_>>()
-    } else {
-        let requested = requested_ids.into_iter().collect::<BTreeSet<_>>();
-        if requested.len() > source.segments.len() {
-            return Err(TranslationError::InvalidSelection(
-                "所选字幕段数量超过当前原文字幕".to_owned(),
-            ));
-        }
-        let selected = source
-            .segments
-            .iter()
-            .filter(|segment| requested.contains(&segment.id))
-            .map(|segment| segment.id.clone())
-            .collect::<Vec<_>>();
-        if selected.len() != requested.len() {
-            return Err(TranslationError::InvalidSelection(
-                "部分字幕段不属于当前原文版本".to_owned(),
-            ));
-        }
-        selected
-    };
-    if authorized_ids.is_empty() {
-        return Err(TranslationError::InvalidSelection(
-            "至少选择一条原文字幕".to_owned(),
-        ));
-    }
-    let selected_source = SourceSubtitle {
-        id: source.id.clone(),
-        language_code: source_language_code.clone(),
-        media_sha256: source.media_sha256.clone(),
-        media_duration_ms: source.media_duration_ms,
-        segments: source
-            .segments
-            .iter()
-            .filter(|segment| authorized_ids.contains(&segment.id))
-            .cloned()
-            .collect(),
-    };
-    let current_translation = subtitles::list_current_subtitle_versions(store, &project.id)?
-        .into_iter()
-        .find(|version| {
-            version.role == "translation"
-                && version.is_current
-                && version
-                    .language_code
-                    .eq_ignore_ascii_case(&target_language_code)
-        });
-    let partial_selection = authorized_ids.len() < source.segments.len();
-    if partial_selection
-        && current_translation
-            .as_ref()
-            .is_none_or(|version| version.segments.len() != source.segments.len())
-    {
-        return Err(TranslationError::MissingTranslationSubtitle);
-    }
-    let base_translation_version_id = current_translation
-        .as_ref()
-        .map(|version| version.id.clone());
+    source.language_code = source_language_code.clone();
+    let authorized_ids = source.segments.iter().map(|segment| &segment.id).collect::<Vec<_>>();
+    let partial_selection = authorized_ids.len() < original_count;
 
     let task_id = Uuid::new_v4().to_string();
     let material_scope = vec![
@@ -408,7 +364,7 @@ pub fn prepare_translation_task(
         &handoff_kind,
         receiver_label,
         &material_scope,
-        &selected_source,
+        &source,
         &target_language_code,
         project.revision,
     )?;
@@ -927,65 +883,8 @@ fn persist_translation_result(
     validated: ValidatedResult,
 ) -> Result<TranslationApplication, TranslationError> {
     let result_sha256 = hash_bytes(raw.as_bytes());
-    let base_translation = if let Some(version_id) = &task.base_translation_version_id {
-        Some(
-            subtitles::get_subtitle_version(store, &task.project_id, version_id)
-                .map_err(|error| match error {
-                    SubtitleError::VersionNotFound(_) => TranslationError::ProjectChanged,
-                    other => other.into(),
-                })?,
-        )
-    } else {
-        None
-    };
-    let translated_by_source = validated
-        .translations
-        .iter()
-        .map(|(segment, text)| (segment.id.as_str(), text.as_str()))
-        .collect::<BTreeMap<_, _>>();
     let partial_selection = validated.translations.len() < source.segments.len();
-    if partial_selection && base_translation.is_none() {
-        return Err(TranslationError::MissingTranslationSubtitle);
-    }
-    let base_by_ordinal = base_translation
-        .as_ref()
-        .map(|version| {
-            version
-                .segments
-                .iter()
-                .map(|segment| (segment.ordinal, segment))
-                .collect::<BTreeMap<_, _>>()
-        })
-        .unwrap_or_default();
-    if partial_selection && base_by_ordinal.len() != source.segments.len() {
-        return Err(TranslationError::ProjectChanged);
-    }
-    let output_segments = source
-        .segments
-        .iter()
-        .map(|source_segment| {
-            if let Some(translated_text) = translated_by_source.get(source_segment.id.as_str()) {
-                let base = base_by_ordinal.get(&source_segment.ordinal).copied();
-                Ok(OutputTranslationSegment {
-                    lineage_id: base
-                        .map(|segment| segment.lineage_id.clone())
-                        .unwrap_or_else(|| Uuid::new_v4().to_string()),
-                    source_segment_id: source_segment.id.clone(),
-                    ordinal: source_segment.ordinal,
-                    start_ms: source_segment.start_ms,
-                    end_ms: source_segment.end_ms,
-                    text: (*translated_text).to_owned(),
-                    issue_kind: base.and_then(|segment| segment.issue_kind.clone()),
-                })
-            } else {
-                let base = base_by_ordinal
-                    .get(&source_segment.ordinal)
-                    .copied()
-                    .ok_or(TranslationError::ProjectChanged)?;
-                Ok(output_segment_from_base(base))
-            }
-        })
-        .collect::<Result<Vec<_>, TranslationError>>()?;
+    let output_segments = pairing::merge(store, source, task, validated.translations)?;
     let cues = output_segments
         .iter()
         .map(|segment| SubtitleCue {
@@ -1226,21 +1125,6 @@ fn persist_translation_result(
     })
 }
 
-fn output_segment_from_base(segment: &SubtitleSegment) -> OutputTranslationSegment {
-    OutputTranslationSegment {
-        lineage_id: segment.lineage_id.clone(),
-        source_segment_id: segment
-            .source_segment_id
-            .clone()
-            .unwrap_or_else(|| segment.id.clone()),
-        ordinal: segment.ordinal,
-        start_ms: segment.start_ms,
-        end_ms: segment.end_ms,
-        text: segment.text.clone(),
-        issue_kind: segment.issue_kind.clone(),
-    }
-}
-
 pub(crate) fn set_task_validating(
     store: &ProjectStore,
     task_id: &str,
@@ -1282,6 +1166,20 @@ fn restore_manual_task_after_error(
         params![task_id, error.code(), error.to_string(), timestamp],
     )?;
     Ok(())
+}
+
+pub(crate) fn verify_partial_selection(
+    store: &ProjectStore,
+    task: &TranslationTask,
+) -> Result<(), TranslationError> {
+    let mut source = source_subtitle_by_id(store, &task.source_version_id)?;
+    let connection = store.connect()?;
+    pairing::select(
+        &connection,
+        &mut source,
+        &task.authorized_segment_ids,
+        task.base_translation_version_id.as_deref(),
+    )
 }
 
 fn current_original_subtitle(

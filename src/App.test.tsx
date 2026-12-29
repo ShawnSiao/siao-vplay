@@ -2817,7 +2817,7 @@ describe("App", () => {
     ).toBeInTheDocument();
   });
 
-  it("resumes an interrupted Codex task from a clean batch baseline", async () => {
+  it("requires confirmation before resuming validated Codex batches", async () => {
     desktopMocks.listSubtitleVersions.mockResolvedValue([subtitleVersion]);
     desktopMocks.listTranslationTasks.mockResolvedValue([
       {
@@ -2825,7 +2825,7 @@ describe("App", () => {
         status: "interrupted",
         stage: "interrupted",
         errorCode: "app_interrupted",
-        errorMessage: "应用退出前 Codex 翻译尚未完成，可以重新开始",
+        errorMessage: "应用退出前 Codex 翻译尚未完成，可以继续翻译",
         completedAtMs: 1_785_354_302_000,
       },
     ]);
@@ -2836,10 +2836,10 @@ describe("App", () => {
     expect(await screen.findByText("处理已中断")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "重新开始会从受控任务包的第一批字幕开始，不复用未确认的中间结果。",
+        "将从首个未完成或校验失败的批次继续，保留此前已校验的译文。",
       ),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "重新开始本机翻译" }));
+    fireEvent.click(screen.getByRole("button", { name: "继续本机翻译" }));
     expect(desktopMocks.resumeCodexTranslationTask).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "确认发送并翻译" }));
     await waitFor(() =>

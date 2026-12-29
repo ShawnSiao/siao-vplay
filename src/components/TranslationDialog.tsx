@@ -61,6 +61,9 @@ const activeStatuses = new Set([
   "validating",
 ]);
 
+const changedBaseline = (code: string | null | undefined) =>
+  code === "project_changed" || code === "media_changed";
+
 export function TranslationDialog({
   projectId,
   sourceVersion,
@@ -94,7 +97,7 @@ export function TranslationDialog({
   const [task, setTask] = useState<TranslationTask | null>(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const [historyRead, setHistoryRead] = useState<{ key: string; projectId: string; error: string | null } | null>(null);
-  const [operation, setOperation] = useState<string | null>(null);
+  const [operation, setOperation] = useState<"prepare" | "review" | "dispatch" | "cancel" | "import" | null>(null);
   const [prompt, setPrompt] = useState<string | null>(null);
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [copyNotice, setCopyNotice] = useState<string | null>(null);
@@ -280,16 +283,24 @@ export function TranslationDialog({
     }
   };
 
+  const showTaskError = (cause: unknown) => {
+    const failure = commandError(cause);
+    setError(failure.message);
+    if (task && changedBaseline(failure.code)) {
+      setTask(current => current?.id === task.id ? { ...current, errorCode: failure.code, errorMessage: failure.message } : current);
+    }
+  };
+
   const reviewDispatch = async () => {
     if (!task) {
       return;
     }
-    setOperation("start");
+    setOperation("review");
     setError(null);
     try {
       setDispatch(await previewTranslationDispatch(task.id));
     } catch (cause) {
-      setError(commandError(cause).message);
+      showTaskError(cause);
     } finally {
       setOperation(null);
     }
@@ -311,7 +322,7 @@ export function TranslationDialog({
       }
       setDispatch(null);
     } catch (cause) {
-      setError(commandError(cause).message);
+      showTaskError(cause);
       setDispatch(null);
     } finally {
       setOperation(null);
@@ -375,11 +386,7 @@ export function TranslationDialog({
       const application = await importTranslationResult(task.id, resultPath);
       setTask(application.task);
     } catch (cause) {
-      const failure = commandError(cause);
-      setError(failure.message);
-      if (failure.code === "project_changed") {
-        setTask(current => current?.id === task.id ? { ...current, errorCode: failure.code, errorMessage: failure.message } : current);
-      }
+      showTaskError(cause);
     } finally {
       setOperation(null);
     }
@@ -398,7 +405,7 @@ export function TranslationDialog({
   const busy = operation !== null;
   const setup = !task;
   const running = task && ["running", "validating"].includes(task.status);
-  const requiresNewTask = task?.errorCode === "project_changed";
+  const requiresNewTask = changedBaseline(task?.errorCode);
   const canResume =
     !requiresNewTask &&
     task?.handoffKind !== "manual" && task &&
@@ -450,7 +457,7 @@ export function TranslationDialog({
           disabled={busy || (task.handoffKind === "codex" && !runtime?.available)}
           onClick={() => void reviewDispatch()}
         >
-          {operation === "start" ? "正在启动…" : "查看发送清单"}
+          {operation === "review" ? "正在核对…" : "查看发送清单"}
         </button>
       </>
     );
@@ -522,7 +529,7 @@ export function TranslationDialog({
     actions = (
       <>
         <button className="button quiet" type="button" onClick={resetToSetup}>
-          {requiresNewTask ? "重新准备翻译" : "改用其他方式"}
+          改用其他方式
         </button>
         {canResume ? (
           <button
@@ -531,7 +538,7 @@ export function TranslationDialog({
             disabled={busy || (task.handoffKind === "codex" && !runtime?.available)}
             onClick={() => void reviewDispatch()}
           >
-            {operation === "resume" ? "正在重新开始…" : task.handoffKind === "api" ? "重试未完成批次" : "重新开始本机翻译"}
+            {operation === "review" ? "正在核对…" : task.handoffKind === "api" ? "重试未完成批次" : "继续本机翻译"}
           </button>
         ) : null}
       </>
@@ -779,7 +786,7 @@ export function TranslationDialog({
               <p>
                 {task.handoffKind === "manual"
                   ? "已自动检测到 result.json，正在核对任务、版本和字幕范围。"
-                  : "只处理受控字幕文本。可以关闭窗口；应用退出造成中断后可重新开始。"}
+                  : "只处理已确认的字幕文本。关闭窗口后翻译会继续，退出应用后可恢复。"}
               </p>
             </div>
             <strong>{Math.round(task.progress * 100)}%</strong>
@@ -826,9 +833,13 @@ export function TranslationDialog({
             {task.errorMessage ??
               `原文字幕和已有${targetLanguageLabel}字幕没有改变。`}
           </p>
-          <p className="translation-recovery-note">
-            {requiresNewTask ? "项目或原文已经变化。请重新准备翻译，并再次确认接收方和发送范围。" : task.handoffKind === "api" ? "重试会保留已校验的批次，只发送未完成的字幕批次。" : "重新开始会从受控任务包的第一批字幕开始，不复用未确认的中间结果。"}
-          </p>
+          {requiresNewTask || canResume ? (
+            <p className="translation-recovery-note">
+              {requiresNewTask ? "视频或字幕已变化。请重新准备翻译，并再次确认接收方和发送范围。"
+                : task.handoffKind === "api" ? "重试会保留已校验的批次，只发送未完成的字幕批次。"
+                : "将从首个未完成或校验失败的批次继续，保留此前已校验的译文。"}
+            </p>
+          ) : null}
         </div>
       )}
 

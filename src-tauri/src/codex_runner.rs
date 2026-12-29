@@ -1,3 +1,5 @@
+mod batches;
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     env, fs,
@@ -12,7 +14,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -162,14 +164,13 @@ struct RunnerMaterials {
     segments: Vec<RunnerSegment>,
     context: Value,
     glossary: Value,
-    batches: Vec<StoredBatch>,
+    batches: batches::BatchPlan,
 }
 
 #[derive(Debug)]
 struct StoredBatch {
     id: String,
     ordinal: usize,
-    status: String,
     segment_ids: Vec<String>,
 }
 
@@ -507,7 +508,7 @@ pub fn recover_translation_tasks(store: &ProjectStore) -> Result<usize, CodexRun
         "UPDATE agent_tasks
          SET status = 'interrupted', stage = 'interrupted',
              error_code = 'app_interrupted',
-             error_message = '应用退出前 Codex 翻译尚未完成，可以重新开始',
+             error_message = '应用退出前 Codex 翻译尚未完成，可以继续翻译',
              completed_at_ms = ?1, updated_at_ms = ?1
          WHERE handoff_kind = 'codex'
            AND status IN ('queued', 'running', 'validating')",
@@ -894,7 +895,7 @@ fn run_task(
     timeout: Duration,
     cancellation: &AtomicBool,
 ) -> Result<TranslationApplication, CodexRunnerError> {
-    let materials = load_runner_materials(store, task_id)?;
+    let mut materials = load_runner_materials(store, task_id)?;
     ensure_not_cancelled(store, task_id, cancellation)?;
     let attempt_directory = materials.directory.join("runtime").join(format!(
         "run-{}-{}",
@@ -903,12 +904,11 @@ fn run_task(
     ));
     fs::create_dir_all(&attempt_directory)?;
 
-    let mut accepted = Vec::<BatchTranslation>::new();
-    for (position, batch) in materials.batches.iter().enumerate() {
+    let mut accepted = std::mem::take(&mut materials.batches.accepted);
+    for batch in &materials.batches.pending {
         ensure_not_cancelled(store, task_id, cancellation)?;
-        mark_batch_running(store, task_id, batch, position, materials.batches.len())?;
-        let batch_segments = segments_for_batch(&materials.segments, &batch.segment_ids)?;
-        let prompt = batch_prompt(&materials, &batch_segments, &accepted)?;
+        mark_batch_running(store, task_id, batch, batch.ordinal, materials.batches.total)?;
+        let prompt = batch_prompt(&materials, batch, &accepted)?;
         let schema = batch_schema(&materials.task, &batch.segment_ids);
         let batch_directory = attempt_directory.join(format!("batch-{:04}", batch.ordinal));
         fs::create_dir_all(&batch_directory)?;
@@ -937,8 +937,8 @@ fn run_task(
             batch,
             &result_json,
             thread_id.as_deref(),
-            position + 1,
-            materials.batches.len(),
+            batch.ordinal + 1,
+            materials.batches.total,
         )?;
         accepted.extend(result.translations);
     }
@@ -1002,7 +1002,7 @@ fn claim_task_for_run(
         task_id,
         &translation::task_directory(store, task_id)?,
     )?;
-    verify_task_baseline(store, &task)?;
+    translation::baseline::verify(store, &task)?;
 
     let timestamp = now_ms()?;
     let mut connection = store.connect()?;
@@ -1043,7 +1043,7 @@ fn claim_task_for_run(
              SET status = 'queued', result_json = NULL,
                  error_code = NULL, error_message = NULL,
                  started_at_ms = NULL, completed_at_ms = NULL, updated_at_ms = ?2
-             WHERE task_id = ?1",
+             WHERE task_id = ?1 AND status <> 'completed'",
             params![task_id, timestamp],
         )?;
     } else {
@@ -1063,51 +1063,6 @@ fn claim_task_for_run(
     translation::get_translation_task(store, task_id).map_err(Into::into)
 }
 
-fn verify_task_baseline(
-    store: &ProjectStore,
-    task: &TranslationTask,
-) -> Result<(), CodexRunnerError> {
-    let state = store
-        .connect()?
-        .query_row(
-            "SELECT p.revision, m.source_sha256, original.current_version_id
-             FROM projects p
-             JOIN media_sources m
-               ON m.project_id = p.id AND m.is_primary = 1
-             JOIN subtitle_tracks original
-               ON original.project_id = p.id AND original.role = 'original'
-             WHERE p.id = ?1",
-            params![task.project_id],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                ))
-            },
-        )
-        .optional()?
-        .ok_or_else(|| StoreError::ProjectNotFound(task.project_id.clone()))?;
-    if state.0 != task.expected_project_revision
-        || state.2.as_deref() != Some(task.source_version_id.as_str())
-    {
-        return Err(TranslationError::ProjectChanged.into());
-    }
-    let expected_media_sha256 = store.connect()?.query_row(
-        "SELECT expected_media_sha256 FROM agent_tasks WHERE id = ?1",
-        params![task.id],
-        |row| row.get::<_, String>(0),
-    )?;
-    if state
-        .1
-        .as_deref()
-        .is_none_or(|value| !value.eq_ignore_ascii_case(&expected_media_sha256))
-    {
-        return Err(TranslationError::MediaChanged.into());
-    }
-    Ok(())
-}
-
 fn load_runner_materials(
     store: &ProjectStore,
     task_id: &str,
@@ -1116,79 +1071,14 @@ fn load_runner_materials(
     if task.handoff_kind != "codex" || task.status != "running" {
         return Err(CodexRunnerError::InvalidTaskState(task.status));
     }
-    verify_task_baseline(store, &task)?;
+    translation::baseline::verify(store, &task)?;
     let directory = translation::task_directory(store, task_id)?;
     translation::verify_task_package(store, task_id, &directory)?;
     let segments =
         crate::translation_dispatch::read_json::<Vec<RunnerSegment>>(store, task_id, "input/segments.json")?;
     let context = crate::translation_dispatch::read_json::<Value>(store, task_id, "input/context.json")?;
     let glossary = crate::translation_dispatch::read_json::<Value>(store, task_id, "input/glossary.json")?;
-    if segments.len() != task.segment_count {
-        return Err(CodexRunnerError::InvalidOutput(
-            "任务包字幕段数量与任务记录不一致".to_owned(),
-        ));
-    }
-    let batches = {
-        let connection = store.connect()?;
-        let mut statement = connection.prepare(
-            "SELECT id, ordinal, status, segment_ids_json
-             FROM agent_task_batches
-             WHERE task_id = ?1
-             ORDER BY ordinal ASC",
-        )?;
-        statement
-            .query_map(params![task_id], |row| {
-                let raw_ids = row.get::<_, String>(3)?;
-                let segment_ids =
-                    serde_json::from_str::<Vec<String>>(&raw_ids).map_err(|error| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            3,
-                            rusqlite::types::Type::Text,
-                            Box::new(error),
-                        )
-                    })?;
-                Ok(StoredBatch {
-                    id: row.get(0)?,
-                    ordinal: usize::try_from(row.get::<_, i64>(1)?).map_err(|error| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            1,
-                            rusqlite::types::Type::Integer,
-                            Box::new(error),
-                        )
-                    })?,
-                    status: row.get(2)?,
-                    segment_ids,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    if batches.is_empty() || batches.iter().any(|batch| batch.status != "queued") {
-        return Err(CodexRunnerError::InvalidOutput(
-            "任务批次状态不完整".to_owned(),
-        ));
-    }
-    let expected_ids = segments
-        .iter()
-        .map(|segment| segment.id.as_str())
-        .collect::<BTreeSet<_>>();
-    let mut batched_ids = BTreeSet::new();
-    for batch in &batches {
-        if batch.segment_ids.is_empty() {
-            return Err(CodexRunnerError::InvalidOutput("任务包含空批次".to_owned()));
-        }
-        for id in &batch.segment_ids {
-            if !expected_ids.contains(id.as_str()) || !batched_ids.insert(id.as_str()) {
-                return Err(CodexRunnerError::InvalidOutput(
-                    "任务批次字幕段范围无效".to_owned(),
-                ));
-            }
-        }
-    }
-    if batched_ids != expected_ids {
-        return Err(CodexRunnerError::InvalidOutput(
-            "任务批次没有覆盖全部字幕段".to_owned(),
-        ));
-    }
+    let batches = batches::load(store, &task, &segments)?;
     Ok(RunnerMaterials {
         task,
         directory,
@@ -1199,46 +1089,19 @@ fn load_runner_materials(
     })
 }
 
-fn segments_for_batch(
-    segments: &[RunnerSegment],
-    expected_ids: &[String],
-) -> Result<Vec<RunnerSegment>, CodexRunnerError> {
-    let by_id = segments
-        .iter()
-        .map(|segment| (segment.id.as_str(), segment))
-        .collect::<BTreeMap<_, _>>();
-    expected_ids
-        .iter()
-        .map(|id| {
-            by_id.get(id.as_str()).cloned().cloned().ok_or_else(|| {
-                CodexRunnerError::InvalidOutput(format!("批次引用了未知字幕段 {id}"))
-            })
-        })
-        .collect()
-}
-
 fn batch_prompt(
     materials: &RunnerMaterials,
-    batch_segments: &[RunnerSegment],
+    batch: &StoredBatch,
     accepted: &[BatchTranslation],
 ) -> Result<String, CodexRunnerError> {
-    let positions = batch_segments
+    let start = accepted.len();
+    let end = start + batch.segment_ids.len();
+    let batch_segments = &materials.segments[start..end];
+    let nearby_start = start.saturating_sub(20);
+    let nearby_end = (end + 20).min(materials.segments.len());
+    let nearby_source = materials.segments[nearby_start..start]
         .iter()
-        .filter_map(|segment| {
-            materials
-                .segments
-                .iter()
-                .position(|candidate| candidate.id == segment.id)
-        })
-        .collect::<Vec<_>>();
-    let first = positions.iter().min().copied().unwrap_or_default();
-    let last = positions.iter().max().copied().unwrap_or(first);
-    let nearby_start = first.saturating_sub(20);
-    let nearby_end = (last + 21).min(materials.segments.len());
-    let nearby_source = materials.segments[nearby_start..nearby_end]
-        .iter()
-        .filter(|segment| !batch_segments.iter().any(|item| item.id == segment.id))
-        .cloned()
+        .chain(&materials.segments[end..nearby_end])
         .collect::<Vec<_>>();
     let accepted_by_id = accepted
         .iter()
@@ -2247,6 +2110,8 @@ impl ProcessGroup {
 
 #[cfg(test)]
 mod tests {
+    mod resume;
+
     use std::{
         env, fs,
         io::Cursor,
@@ -2895,7 +2760,7 @@ process.stdin.on("end", () => {{
         assert_eq!(recovered, 1);
         assert_eq!(interrupted.status, "interrupted");
         claim_task_for_run(&fixture.store, &codex_task.id, &identity, true)
-            .expect("interrupted task should resume from a clean batch baseline");
+            .expect("an interrupted batch without a checkpoint should be queued");
         let batch_status = fixture
             .store
             .connect()

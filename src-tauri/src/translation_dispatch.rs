@@ -129,6 +129,13 @@ pub(crate) fn preview(
         rusqlite::params![task.source_version_id, task.project_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    let scope = if total == segments.len() as i64 {
+        TranslationDispatchScope::FullSubtitles
+    } else {
+        // Older tasks could be prepared against an unrelated or outdated translation.
+        translation::verify_partial_selection(store, &task)?;
+        TranslationDispatchScope::SelectedSubtitles
+    };
     let api = if task.handoff_kind == "api" {
         Some(crate::ai::translation_api::receiver(store, task_id).map_err(|error| TranslationError::TaskIntegrity(error.to_string()))?)
     } else { None };
@@ -155,11 +162,7 @@ pub(crate) fn preview(
         source_version_number: version,
         source_language_code: task.source_language_code.clone(),
         target_language_code: task.target_language_code.clone(),
-        scope: if total == segments.len() as i64 {
-            TranslationDispatchScope::FullSubtitles
-        } else {
-            TranslationDispatchScope::SelectedSubtitles
-        },
+        scope,
         segments,
         context: read_json(store, task_id, "input/context.json")?,
         glossary: read_json(store, task_id, "input/glossary.json")?,
