@@ -82,6 +82,9 @@ fn interrupted_retry_only_sends_unfinished_batches_and_preserves_original_versio
     let mut retried = 0;
     execution::run_with(&reopened, &task.id, |prompt, _| {
         retried += 1;
+        assert_eq!(prompt["previousLines"], json!(["また明日、駅前で。"]));
+        assert_eq!(prompt["segments"].as_array().unwrap().len(), 1);
+        assert_eq!(prompt["segments"][0]["id"], task.authorized_segment_ids[1]);
         Ok(translated(prompt).to_string())
     })
     .unwrap();
@@ -103,6 +106,26 @@ fn interrupted_retry_only_sends_unfinished_batches_and_preserves_original_versio
         [&fixture.project_id], |row| row.get(0),
     ).unwrap();
     assert_eq!(Some(translated), completed.output_version_id);
+}
+
+#[test]
+fn previous_lines_are_read_only_and_do_not_expand_output_authorization() {
+    let (fixture, task) = prepared();
+    let mut calls = 0;
+    let result = execution::run_with(&fixture.store, &task.id, |prompt, _| {
+        calls += 1;
+        let mut output = translated(prompt);
+        if calls == 1 {
+            assert!(prompt.get("previousLines").is_none());
+        } else {
+            assert_eq!(prompt["previousLines"], json!(["また明日、駅前で。"]));
+            output["translations"][0]["segmentId"] = json!(task.authorized_segment_ids[0]);
+        }
+        Ok(output.to_string())
+    });
+    assert_eq!(calls, 2);
+    assert!(result.is_err());
+    assert!(translation::get_translation_task(&fixture.store, &task.id).unwrap().output_version_id.is_none());
 }
 
 #[test]

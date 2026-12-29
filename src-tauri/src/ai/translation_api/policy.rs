@@ -7,6 +7,8 @@ pub(super) struct Policy {
     schema_version: u32,
     pub max_segments_per_batch: usize,
     pub max_source_characters_per_batch: usize,
+    pub max_context_segments: usize,
+    pub max_context_characters: usize,
     pub max_output_tokens: u32,
     pub timeout_seconds: u64,
     pub system: String,
@@ -20,6 +22,8 @@ fn parse(source: &str) -> Result<Policy, AiTaskError> {
     let policy: Policy = serde_json::from_str(source)?;
     if policy.schema_version != 1 || !(1..=80).contains(&policy.max_segments_per_batch)
         || !(100..=100_000).contains(&policy.max_source_characters_per_batch)
+        || policy.max_context_segments > policy.max_segments_per_batch
+        || policy.max_context_characters > policy.max_source_characters_per_batch
         || !(1024..=32_000).contains(&policy.max_output_tokens)
         || !(10..=600).contains(&policy.timeout_seconds)
         || policy.system.trim().is_empty()
@@ -65,6 +69,7 @@ mod tests {
         assert_eq!(policy.timeout_seconds, 180);
         for (field, value) in [("maxSegmentsPerBatch", json!(0)), ("maxSegmentsPerBatch", json!(81)),
             ("maxSourceCharactersPerBatch", json!(99)), ("maxSourceCharactersPerBatch", json!(100001)),
+            ("maxContextSegments", json!(17)), ("maxContextCharacters", json!(12001)),
             ("maxOutputTokens", json!(1023)), ("maxOutputTokens", json!(32001)),
             ("timeoutSeconds", json!(9)), ("timeoutSeconds", json!(601)), ("system", json!(" ")),
             ("extra", json!(true)), ("timeoutSeconds", json!("180"))] {

@@ -83,6 +83,7 @@ pub(super) fn run_with(
     {
         return Err(repository::invalid("翻译批次没有完整覆盖已授权字幕"));
     }
+    let policy = policy::load()?;
     let context: Value = translation_dispatch::read_json(store, id, "input/context.json")?;
     let glossary: Value = translation_dispatch::read_json(store, id, "input/glossary.json")?;
     let cancelled = task_cancellation::for_task(store, id);
@@ -97,10 +98,14 @@ pub(super) fn run_with(
                 translation::baseline::verify(store, &task)?;
                 let start = accepted.len();
                 let selected = &segments[start..start + batch.segment_ids.len()];
-                let prompt = json!({"protocolVersion": task.protocol_version, "taskId": id,
+                let mut prompt = json!({"protocolVersion": task.protocol_version, "taskId": id,
                     "sourceVersionId": task.source_version_id, "sourceLanguageCode": task.source_language_code,
                     "targetLanguageCode": task.target_language_code, "segments": selected,
                     "context": context, "glossary": glossary});
+                let lines = previous_lines(&segments[..start], selected, &policy);
+                if !lines.is_empty() {
+                    prompt["previousLines"] = json!(lines);
+                }
                 generate(&prompt, &schema(&task, &batch.segment_ids))?
             }
         };
@@ -126,6 +131,48 @@ pub(super) fn run_with(
     };
     translation::apply_api_result(store, id, &serde_json::to_string(&result)?)?;
     Ok(())
+}
+
+fn previous_lines<'a>(
+    authorized_prefix: &'a [repository::Segment],
+    current: &[repository::Segment],
+    policy: &policy::Policy,
+) -> Vec<&'a str> {
+    let used = current.iter().map(|line| line.text.chars().count()).sum();
+    let mut remaining = policy.max_source_characters_per_batch
+        .saturating_sub(used)
+        .min(policy.max_context_characters);
+    let mut lines = Vec::new();
+    for line in authorized_prefix.iter().rev().take(policy.max_context_segments) {
+        let Some(rest) = remaining.checked_sub(line.text.chars().count()) else { break };
+        remaining = rest;
+        lines.push(line.text.as_str());
+    }
+    lines.reverse();
+    lines
+}
+
+#[test]
+fn context_is_a_complete_suffix_within_both_character_budgets() {
+    let line = |text: &str| repository::Segment {
+        id: text.to_owned(), text: text.to_owned(), start_ms: 0, end_ms: 1,
+    };
+    let prefix = [line("一"), line("二三"), line("四五六")];
+    let mut policy = policy::load().unwrap();
+    policy.max_source_characters_per_batch = 12;
+    for cap in 0..=12 {
+        policy.max_context_characters = cap;
+        for used in 1..=12 {
+            let current = [line(&"字".repeat(used))];
+            let lines = previous_lines(&prefix, &current, &policy);
+            let expected = match cap.min(12 - used) {
+                0..=2 => vec![],
+                3..=4 => vec!["四五六"],
+                _ => vec!["二三", "四五六"],
+            };
+            assert_eq!(lines, expected);
+        }
+    }
 }
 
 fn validate(
