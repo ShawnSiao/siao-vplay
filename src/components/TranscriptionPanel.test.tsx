@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LocalResourceCatalog, LocalResourceStatus, TranscriptionJob } from "../types";
 import { TranscriptionPanel } from "./TranscriptionPanel";
+import { SubtitleImportDialog } from "./SubtitleImportDialog";
 
 const desktopMocks = vi.hoisted(() => ({
   cancelTranscriptionJob: vi.fn(),
@@ -18,7 +19,7 @@ const desktopMocks = vi.hoisted(() => ({
 vi.mock("../lib/desktop", () => ({
   ...desktopMocks,
   commandError: (error: unknown) => ({
-    code: "test_error",
+    code: error instanceof Error ? error.name : "test_error",
     message: error instanceof Error ? error.message : String(error),
   }),
 }));
@@ -261,6 +262,83 @@ it("does not hide a cancellation failure when polling succeeds", async () => {
 
 const output = createPlayerSubtitleFixtures("project").originalSubtitle;
 const completedJob: TranscriptionJob = { ...savedJob, status: "completed", stage: "completed", subtitleVersionId: output.id };
+it("keeps edited settings between dialog tabs without refetching on edits or hiding a live job", async () => {
+  desktopMocks.listTranscriptionJobs.mockResolvedValue([{ ...savedJob, status: "cancelled", stage: "cancelled" }]);
+  render(<SubtitleImportDialog projectId="project" streams={[]} currentVersion={output} translationVersions={[]}
+    onClose={vi.fn()} onImported={vi.fn()} onTranscriptionTracked={vi.fn()} onTranslationTaskCompleted={vi.fn()} />);
+  const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));
+  tab("从视频生成");
+  fireEvent.click(await screen.findByRole("button", { name: "更改设置" }));
+  fireEvent.change(screen.getByLabelText(/视频原声语言/), { target: { value: "ja" } });
+  fireEvent.click(screen.getByRole("radio", { name: /快速识别/ }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  expect(desktopMocks.listTranscriptionJobs).toHaveBeenCalledTimes(1);
+  expect(desktopMocks.getTranscriptionRuntimeStatus).toHaveBeenCalledTimes(1);
+  tab("导入字幕");
+  tab("从视频生成");
+  expect(await screen.findByLabelText(/视频原声语言/)).toHaveValue("ja");
+  expect(screen.getByRole("radio", { name: /快速识别/ })).toBeChecked();
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "生成原文字幕" })).toBeDisabled();
+  tab("导入字幕");
+  desktopMocks.listTranscriptionJobs.mockResolvedValue([savedJob]);
+  tab("从视频生成");
+  expect(await screen.findByText("正在识别语音")).toBeInTheDocument();
+  expect(screen.queryByLabelText(/视频原声语言/)).not.toBeInTheDocument();
+  expect(desktopMocks.startTranscription).not.toHaveBeenCalled();
+});
+
+it.each(["failed", "interrupted", "cancelled"] as const)("can replace a %s attempt with a new language and profile", async terminal => {
+  desktopMocks.listTranscriptionJobs.mockResolvedValue([{ ...savedJob, status: terminal, stage: terminal }]);
+  desktopMocks.startTranscription.mockResolvedValue({ ...savedJob, id: "new-job", languageCode: "ja", modelKind: "base" });
+  render(<TranscriptionPanel {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "更改设置" }));
+  const language = screen.getByLabelText(/视频原声语言/);
+  expect(language).toHaveValue("en");
+  fireEvent.change(language, { target: { value: "ja" } });
+  fireEvent.click(screen.getByRole("radio", { name: /快速识别/ }));
+  fireEvent.click(screen.getByRole("button", { name: "生成原文字幕" }));
+  expect(await screen.findByText("正在识别语音")).toBeInTheDocument();
+  expect(desktopMocks.startTranscription).toHaveBeenCalledWith("project", "ja", "base", false);
+  expect(desktopMocks.resumeTranscriptionJob).not.toHaveBeenCalled();
+});
+it("lets users change a live attempt after cancellation without reopening", async () => {
+  desktopMocks.listTranscriptionJobs.mockResolvedValue([savedJob]);
+  desktopMocks.cancelTranscriptionJob.mockResolvedValue({ ...savedJob, status: "cancelled", stage: "cancelled" });
+  render(<TranscriptionPanel {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "取消生成" }));
+  fireEvent.click(await screen.findByRole("button", { name: "更改设置" }));
+  expect(screen.getByLabelText(/视频原声语言/)).toHaveValue("en");
+  expect(desktopMocks.resumeTranscriptionJob).not.toHaveBeenCalled();
+});
+it("returns to settings after a stale retry and requires confirmation before replacing subtitles", async () => {
+  const stale = new Error("outdated");
+  stale.name = "project_changed";
+  desktopMocks.listTranscriptionJobs.mockResolvedValue([{ ...savedJob, status: "interrupted", stage: "interrupted" }]);
+  desktopMocks.resumeTranscriptionJob.mockRejectedValueOnce(stale);
+  render(<TranscriptionPanel {...props} currentVersion={output} />);
+  fireEvent.click(await screen.findByRole("button", { name: "重新开始" }));
+  expect(await screen.findByLabelText(/视频原声语言/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "重新开始" })).not.toBeInTheDocument();
+  const start = screen.getByRole("button", { name: "生成原文字幕" });
+  expect(start).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox"));
+  expect(start).toBeEnabled();
+  expect(desktopMocks.startTranscription).not.toHaveBeenCalled();
+});
+it("does not let an older failure overshadow a newer success", async () => {
+  desktopMocks.listTranscriptionJobs.mockResolvedValue([completedJob, { ...savedJob, id: "old", status: "failed" }]);
+  render(<TranscriptionPanel {...props} currentVersion={output} />);
+  expect(await screen.findByLabelText(/视频原声语言/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "重新开始" })).not.toBeInTheDocument();
+});
+it("honours a new language after preparing compatible local resources", async () => {
+  desktopMocks.listTranscriptionJobs.mockResolvedValue([{ ...savedJob, status: "cancelled" }]);
+  const ready = { ...status, capabilities: [{ ...status.capabilities[0], state: "update_available" as const, missingResourceIds: [] }] };
+  render(<TranscriptionPanel {...props} localResourceStatus={ready} initialPreparationChoice={{ language: "ko", profileId: "standard" }} />);
+  expect(await screen.findByLabelText(/视频原声语言/)).toHaveValue("ko");
+  expect(screen.getByRole("button", { name: "生成原文字幕" })).toBeEnabled();
+});
 it("retries only the completed subtitle read after failure", async () => {
   desktopMocks.listTranscriptionJobs.mockResolvedValue([completedJob]);
   desktopMocks.getSubtitleVersion.mockRejectedValueOnce(new Error("字幕读取失败")).mockResolvedValue(output);

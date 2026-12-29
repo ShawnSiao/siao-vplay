@@ -38,8 +38,13 @@ it.each(["setup_required", "ready", "root_unavailable", "repair_required"] as co
   await expect(getLocalResourceStatus()).resolves.toEqual(value);
 });
 it.each(["setup_required", "not_ready", "preparing", "ready", "repair_required", "root_unavailable", "update_available"] as const)("accepts capability state %s", async state => {
-  const value = { ...setupStatus, capabilities: [{ ...setupStatus.capabilities[0], state, missingResourceIds: state === "ready" ? [] : ["ffmpeg-cpu"] }] };
+  const value = { ...setupStatus, capabilities: [{ ...setupStatus.capabilities[0], state, missingResourceIds: ["ready", "update_available"].includes(state) ? [] : ["ffmpeg-cpu"] }] };
   mocks.invoke.mockResolvedValue(value); await expect(getLocalResourceStatus()).resolves.toEqual(value);
+});
+it.each(["ready", "update_available"])("rejects %s with missing required files", async state => {
+  const capability = { ...setupStatus.capabilities[0], state, missingResourceIds: ["ffmpeg-cpu"] };
+  mocks.invoke.mockResolvedValue({ ...setupStatus, capabilities: [capability] });
+  await expect(getLocalResourceStatus()).rejects.toThrow();
 });
 it.each([
   { snapshotRevision: 1, mode: "direct", proxySource: "direct", proxyAddress: null },

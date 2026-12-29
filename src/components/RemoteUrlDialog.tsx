@@ -21,6 +21,10 @@ import { Dialog } from "./Dialog";
 
 type RemoteUrlDialogProps = {
   previewMode: boolean;
+  preparingResources?: boolean;
+  requestCapability?: (
+    id: "basic_media" | "url_import", label: string, resume: () => Promise<void>,
+  ) => Promise<void>;
   onClose: () => void;
   onImported: (project: Project) => void;
 };
@@ -103,17 +107,35 @@ function formatDuration(seconds: number): string {
 
 export function RemoteUrlDialog({
   previewMode,
+  preparingResources,
+  requestCapability,
   onClose,
   onImported,
 }: RemoteUrlDialogProps) {
   const [url, setUrl] = useState("");
   const resolver = usePublicResolverConsent(url, publicPagePlatform(url) === "x" && !previewMode);
   const [preview, setPreview] = useState<UrlImportPreview | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [check, setCheck] = useState<"resources" | "link" | null>(null);
+  const checking = check !== null;
   const [importing, setImporting] = useState(false);
   const [operationId, setOperationId] = useState<string | null>(null);
   const [cancelRequested, setCancelRequested] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const withResources = async (
+    id: "basic_media" | "url_import", label: string, action: () => Promise<void>,
+  ) => {
+    if (!requestCapability) return action();
+    setCheck("resources");
+    setError(null);
+    try {
+      await requestCapability(id, label, action);
+    } catch (cause) {
+      setError(userFacingCommandError(cause, "library"));
+    } finally {
+      setCheck(null);
+    }
+  };
 
   const inspect = async () => {
     const candidate = url.trim();
@@ -125,29 +147,29 @@ export function RemoteUrlDialog({
       setError("浏览器预览只展示界面，请在桌面应用中检查和导入视频 URL。");
       return;
     }
-    setChecking(true);
-    setPreview(null);
-    setError(null);
-    try {
-      const platform = publicPagePlatform(candidate);
-      if (platform) {
-        setPreview({
+    const platform = publicPagePlatform(candidate);
+    const run = async () => {
+      setCheck("link");
+      setPreview(null);
+      setError(null);
+      try {
+        setPreview(platform ? {
           kind: "public_page",
           platform,
           resolverBase: resolver.resolverBase,
           value: await inspectYouTubeUrl(candidate, resolver.resolverBase),
-        });
-      } else {
-        setPreview({
+        } : {
           kind: "remote",
           value: await inspectRemoteMediaUrl(candidate),
         });
+      } catch (nextError) {
+        setError(userFacingCommandError(nextError, "library"));
+      } finally {
+        setCheck(null);
       }
-    } catch (nextError) {
-      setError(userFacingCommandError(nextError, "library"));
-    } finally {
-      setChecking(false);
-    }
+    };
+    if (platform) await withResources("url_import", "继续检查视频链接", run);
+    else await run();
   };
 
   const confirmImport = async () => {
@@ -155,6 +177,7 @@ export function RemoteUrlDialog({
       return;
     }
     const nextOperationId = crypto.randomUUID();
+    setCheck(null);
     setImporting(true);
     setOperationId(nextOperationId);
     setCancelRequested(false);
@@ -204,17 +227,19 @@ export function RemoteUrlDialog({
     }
   };
 
+  if (preparingResources) return null;
+
   return (
     <Dialog
       title="从 URL 导入视频"
       eyebrow="公开媒体 · 本地副本"
-      onClose={importing ? () => undefined : onClose}
+      onClose={importing || check === "resources" ? () => undefined : onClose}
       actions={
         <>
           <button
             className="button quiet"
             type="button"
-            disabled={checking || cancelRequested}
+            disabled={check === "resources" || cancelRequested}
             onClick={importing ? () => void cancelImport() : onClose}
           >
             {importing
@@ -227,10 +252,13 @@ export function RemoteUrlDialog({
             <button
               className="button primary"
               type="button"
-              disabled={importing}
-              onClick={() => void confirmImport()}
+              disabled={importing || checking}
+              onClick={() => void withResources(
+                preview.kind === "public_page" ? "url_import" : "basic_media",
+                "继续导入视频", confirmImport,
+              )}
             >
-              {importing ? "正在下载并验证…" : "确认并导入"}
+              {importing ? "正在下载并验证…" : checking ? "正在检查…" : "确认并导入"}
             </button>
           ) : (
             <button

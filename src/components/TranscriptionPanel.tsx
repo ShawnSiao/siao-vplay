@@ -1,7 +1,8 @@
 import type { TranscriptionPreparationChoice } from "../features/playback/usePlaybackTools";
 import { useTranscriptionResult } from "../features/transcription/useTranscriptionResult";
+import { isCapabilityUsable } from "../lib/resourceAvailability";
 import { useTaskPolling, taskPollingIntervals } from "../features/ai-tasks/useTaskPolling";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import {
   cancelTranscriptionJob,
@@ -29,6 +30,7 @@ type TranscriptionPanelProps = {
   localResourceCatalog?: LocalResourceCatalog | null;
   localResourceStatus?: LocalResourceStatus | null;
   initialPreparationChoice?: TranscriptionPreparationChoice | null;
+  onPreparationChoiceChange?: (choice: TranscriptionPreparationChoice | null) => void;
   onPrepareResources?: (profileId: "fast" | "standard", language: string) => Promise<void> | void;
 };
 
@@ -48,6 +50,7 @@ const activeStatuses = new Set<TranscriptionJob["status"]>([
 ]);
 
 const shouldPollTranscription = (job: TranscriptionJob) => activeStatuses.has(job.status);
+const canReconfigure = (job: TranscriptionJob) => ["failed", "interrupted", "cancelled"].includes(job.status);
 
 const profileOptions = [
   { id: "standard", modelKind: "small", title: "标准识别（推荐）" },
@@ -97,7 +100,7 @@ function stageLabel(job: TranscriptionJob): string {
 function jobFailureMessage(job: TranscriptionJob): string {
   switch (job.errorCode) {
     case "source_changed":
-      return "视频或项目内容已发生变化，请关闭窗口后重新开始。";
+      return "视频或字幕已变化，请更改设置后新建任务。";
     case "runtime_unavailable":
     case "runtime_integrity":
       return "本地语音组件不可用，请检查应用运行环境后重试。";
@@ -113,7 +116,7 @@ function jobFailureMessage(job: TranscriptionJob): string {
     case "app_interrupted":
       return "应用退出时任务尚未完成，可以从头重新开始。";
     default:
-      return "项目内容保持不变，可以重新开始。";
+      return "可以沿用上次设置重新开始，也可以更改语言或识别模式。";
   }
 }
 
@@ -129,7 +132,7 @@ function userFacingError(error: unknown): string {
     case "missing_audio_stream":
       return "这段视频没有可识别的音轨。";
     case "project_changed":
-      return "视频或字幕已经发生变化，请重新打开字幕准备。";
+      return "视频或字幕已变化，请确认当前设置后新建任务。";
     case "transcription_already_running":
       return "这个项目已有正在进行的字幕生成任务。";
     case "subtitle_replace_confirmation_required":
@@ -146,7 +149,7 @@ export function TranscriptionPanel({
   onVersionReady,
   localResourceCatalog,
   localResourceStatus,
-  onPrepareResources, initialPreparationChoice,
+  onPrepareResources, initialPreparationChoice, onPreparationChoiceChange,
 }: TranscriptionPanelProps) {
   const [runtimeStatus, setRuntimeStatus] =
     useState<TranscriptionRuntimeStatus | null>(null);
@@ -158,6 +161,7 @@ export function TranscriptionPanel({
   );
   const [replaceConfirmed, setReplaceConfirmed] = useState(false);
   const [storedJob, setJob] = useState<TranscriptionJob | null>(null);
+  const [editingJobId, setEditingJobId] = useState<string | null>(null);
   const job = storedJob?.projectId === projectId ? storedJob : null;
   const [operation, setOperation] = useState<
     "start" | "cancel" | "resume" | null
@@ -171,6 +175,16 @@ export function TranscriptionPanel({
   const jobsLoading = jobsCheckedKey !== checkKey;
   const [runtimeReadError, setRuntimeReadError] = useState<string | null>(null);
   const [jobsReadError, setJobsReadError] = useState<string | null>(null);
+  const restoreJobs = useEffectEvent((jobs: TranscriptionJob[]) => {
+    setJobsReadError(null);
+    const latest = jobs[0];
+    const restoreLatest = latest && !initialPreparationChoice &&
+      (canReconfigure(latest) || (!currentVersion && latest.status === "completed" && latest.subtitleVersionId !== null));
+    const unfinished = jobs.find(shouldPollTranscription) ?? (restoreLatest ? latest : null);
+    // A refresh must not replace a newer command or polling result already owned by this panel.
+    setJob(current => current?.projectId === projectId ? current : unfinished);
+    if (!unfinished && !initialPreparationChoice && checkAttempt === 0 && localResourceStatus?.preferredProfile === "fast") setProfileId("fast");
+  });
   useEffect(() => {
     let active = true;
     void getTranscriptionRuntimeStatus().then(status => {
@@ -179,21 +193,11 @@ export function TranscriptionPanel({
       if (active) { setRuntimeStatus(null); setRuntimeReadError(userFacingError(cause)); }
     }).finally(() => { if (active) setRuntimeCheckedKey(checkKey); });
     void listTranscriptionJobs(projectId).then(jobs => {
-      if (!active) return;
-      setJobsReadError(null);
-      const unfinished = jobs.find(item => activeStatuses.has(item.status)) ??
-        jobs.find(item => ["failed", "interrupted", "cancelled"].includes(item.status)) ??
-        (!currentVersion ? jobs.find(item => item.status === "completed" && item.subtitleVersionId !== null) : undefined);
-      // A refresh must not replace a newer command or polling result already owned by this panel.
-      setJob(current => current?.projectId === projectId ? current : unfinished ?? null);
-      if (unfinished) {
-        setLanguage(languageOptions.some(([value]) => value === unfinished.languageCode) ? unfinished.languageCode : "");
-        setProfileId(profileForModelKind(unfinished.modelKind));
-      } else if (checkAttempt === 0 && localResourceStatus?.preferredProfile === "fast") setProfileId("fast");
+      if (active) restoreJobs(jobs);
     }).catch((cause: unknown) => { if (active) setJobsReadError(userFacingError(cause)); })
       .finally(() => { if (active) setJobsCheckedKey(checkKey); });
     return () => { active = false; };
-  }, [currentVersion, localResourceStatus?.preferredProfile, projectId, checkAttempt, checkKey]);
+  }, [projectId, checkKey]);
 
   const bootstrapNotice = runtimeReadError || jobsReadError ? (
     <div className="notice danger transcription-error" role="alert">
@@ -238,7 +242,7 @@ export function TranscriptionPanel({
   const managedResourcesReady =
     localResourceStatus === undefined ||
     (localResourceStatus?.preferredProfile === profileId &&
-      managedCapability?.state === "ready");
+      isCapabilityUsable(managedCapability?.state));
   const canStart =
     !runtimeLoading && !jobsLoading && !runtimeReadError && !jobsReadError &&
     managedResourcesReady &&
@@ -247,8 +251,20 @@ export function TranscriptionPanel({
     language !== "" &&
     (!currentVersion || replaceConfirmed);
   const activeJob = job ? activeStatuses.has(job.status) : false;
-  const canResume =
-    job && ["failed", "interrupted", "cancelled"].includes(job.status);
+  const stopped = job && canReconfigure(job);
+
+  const updateChoice = (nextLanguage: typeof language, nextProfile: typeof profileId, message: string | null = null) => {
+    setLanguage(nextLanguage);
+    setProfileId(nextProfile);
+    onPreparationChoiceChange?.({ language: nextLanguage, profileId: nextProfile });
+    setError(message);
+  };
+
+  const changeSettings = (attempt: TranscriptionJob, message: string | null = null) => {
+    updateChoice(attempt.languageCode, profileForModelKind(attempt.modelKind), message);
+    setReplaceConfirmed(false);
+    setEditingJobId(attempt.id);
+  };
 
   const begin = async () => {
     if (!canStart || !language) {
@@ -263,6 +279,7 @@ export function TranscriptionPanel({
         modelKind,
         Boolean(currentVersion),
       );
+      onPreparationChoiceChange?.(null);
       onJobTracked(nextJob.id);
       setJob(nextJob);
     } catch (cause) {
@@ -298,7 +315,8 @@ export function TranscriptionPanel({
       onJobTracked(nextJob.id);
       setJob(nextJob);
     } catch (cause) {
-      setError(userFacingError(cause));
+      if (commandError(cause).code === "project_changed") changeSettings(job, userFacingError(cause));
+      else setError(userFacingError(cause));
     } finally {
       setOperation(null);
     }
@@ -313,7 +331,7 @@ export function TranscriptionPanel({
     );
   }
 
-  if (job) {
+  if (job && !(stopped && editingJobId === job.id)) {
     const percentage = Math.round(job.progress * 100);
     return (
       <section className="transcription-task" aria-live="polite">
@@ -377,18 +395,19 @@ export function TranscriptionPanel({
             </> : <p>{completion.loading ? "读取完成后可回到播放器抽查内容。" : "字幕已经过时间轴检查，可回到播放器抽查内容。"}</p>}
           </div>
         ) : null}
-        {canResume ? (
+        {stopped ? (
           <div className="notice danger transcription-failure">
             <strong>项目内容保持不变</strong>
             <p>{jobFailureMessage(job)}</p>
-            <button
-              className="button"
-              type="button"
-              disabled={operation !== null}
-              onClick={() => void resume()}
-            >
-              {operation === "resume" ? "正在重新开始…" : "重新开始"}
-            </button>
+            <div className="dialog-actions">
+              <button className="button quiet" type="button" disabled={operation !== null}
+                onClick={() => changeSettings(job)}>更改设置</button>
+              {job.errorCode !== "source_changed" ? (
+                <button className="button" type="button" disabled={operation !== null} onClick={() => void resume()}>
+                  {operation === "resume" ? "正在重新开始…" : "重新开始"}
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : null}
         {bootstrapNotice}
@@ -432,16 +451,10 @@ export function TranscriptionPanel({
       <label className="subtitle-language-field">
         <span>视频原声语言</span>
         <select
+          autoFocus={Boolean(stopped)}
           value={language}
           disabled={operation !== null}
-          onChange={(event) => {
-            setLanguage(
-              event.target.value as
-                | (typeof languageOptions)[number][0]
-                | "",
-            );
-            setError(null);
-          }}
+          onChange={(event) => updateChoice(event.target.value as typeof language, profileId)}
         >
           <option value="">选择识别方式</option>
           {languageOptions.map(([value, label]) => (
@@ -489,7 +502,7 @@ export function TranscriptionPanel({
                 value={profile.id}
                 checked={profileId === profile.id}
                 disabled={operation !== null}
-                onChange={() => setProfileId(profile.id)}
+                onChange={() => updateChoice(language, profile.id)}
               />
               <span>
                 <strong>{profile.title}</strong>

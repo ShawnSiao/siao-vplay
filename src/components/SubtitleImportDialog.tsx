@@ -109,6 +109,7 @@ export function SubtitleImportDialog({
   onPrepareTranscriptionResources, initialPreparationChoice,
 }: SubtitleImportDialogProps) {
   const [workflow, setWorkflow] = useState<SubtitleWorkflow>(initialPreparationChoice ? "transcribe" : "import");
+  const [transcriptionChoice, setTranscriptionChoice] = useState(initialPreparationChoice);
   const [selection, setSelection] = useState<SubtitleSelection | null>(null);
   const [language, setLanguage] = useState("");
   const [otherLanguage, setOtherLanguage] = useState("");
@@ -457,7 +458,8 @@ export function SubtitleImportDialog({
           onVersionReady={onImported}
           localResourceCatalog={localResourceCatalog}
           localResourceStatus={localResourceStatus}
-          initialPreparationChoice={initialPreparationChoice}
+          initialPreparationChoice={transcriptionChoice}
+          onPreparationChoiceChange={setTranscriptionChoice}
           onPrepareResources={onPrepareTranscriptionResources}
         />
       ) : (

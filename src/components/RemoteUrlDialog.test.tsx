@@ -86,6 +86,19 @@ describe("RemoteUrlDialog", () => {
     expect(screen.getByRole("checkbox", { name: /允许直接解析失败后/ })).not.toBeChecked();
   });
 
+  it("lets the viewer leave while the public link is still being checked", async () => {
+    const onClose = vi.fn();
+    desktopMocks.inspectYouTubeUrl.mockReturnValueOnce(new Promise(() => {}));
+    render(<RemoteUrlDialog previewMode={false} onClose={onClose} onImported={vi.fn()}
+      requestCapability={async (_id, _label, resume) => resume()} />);
+    fireEvent.change(screen.getByLabelText("视频 URL"), { target: { value: preview.originalUrl } });
+    fireEvent.click(screen.getByRole("button", { name: "检查 URL" }));
+    expect(await screen.findByRole("button", { name: "正在安全检查…" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(desktopMocks.importYouTubeUrl).not.toHaveBeenCalled();
+  });
+
   it("does not retry a failed direct inspection with implicit resolver consent", async () => {
     desktopMocks.inspectYouTubeUrl.mockRejectedValueOnce({ code: "youtube_inspection_failed", message: "failed" });
     render(<RemoteUrlDialog previewMode={false} onClose={() => undefined} onImported={() => undefined} />);

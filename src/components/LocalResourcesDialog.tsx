@@ -1,3 +1,4 @@
+import { isCapabilityUsable } from "../lib/resourceAvailability";
 import { confirmLocationPlan } from "../features/resources/confirmLocationPlan";
 import { ResourceBindingRecovery } from "../features/resources/ResourceBindingRecovery";
 import { adoptionFeedback } from "../features/resources/adoptionFeedback";
@@ -142,8 +143,7 @@ export function LocalResourcesDialog({
   ]);
 
   const capabilityInstallable = (capability: LocalResourceCapabilityStatus) =>
-    capability.state === "ready" ||
-    capability.state === "update_available" ||
+    isCapabilityUsable(capability.state) ||
     (missingResourceIdsByCapability.get(capability.id) ?? []).every(
       (resourceId) => resourceById.get(resourceId)?.artifact,
     );
@@ -180,8 +180,7 @@ export function LocalResourcesDialog({
     selectedCapabilities.every(capabilityInstallable) &&
     selectedCapabilities.some(
       (capability) =>
-        capability.state !== "ready" &&
-        capability.state !== "update_available" &&
+        !isCapabilityUsable(capability.state) &&
         capability.state !== "preparing",
     );
   const selectionPreparing = selectedCapabilities.some(
@@ -396,8 +395,7 @@ export function LocalResourcesDialog({
   const prepareSelection = async () => {
     const capabilities = selectedCapabilities.filter(
       (capability) =>
-        capability.state !== "ready" &&
-        capability.state !== "update_available" &&
+        !isCapabilityUsable(capability.state) &&
         capability.state !== "preparing",
     );
     for (const capability of capabilities) {
@@ -631,9 +629,7 @@ export function LocalResourcesDialog({
                 {capabilityStatuses.filter(capability => !pendingAction || capability.id === pendingAction.capabilityId).map((capability) => {
                   const installable = capabilityInstallable(capability);
                   const selected = selectedCapabilityIds.has(capability.id);
-                  const ready =
-                    capability.state === "ready" ||
-                    capability.state === "update_available";
+                  const ready = isCapabilityUsable(capability.state);
                   const locked = pendingAction?.capabilityId === capability.id;
                   const missingResourceIds =
                     missingResourceIdsByCapability.get(capability.id) ?? [];
@@ -680,8 +676,7 @@ export function LocalResourcesDialog({
                             "在需要时准备对应的本地功能。"}
                         </span>
                         <small>
-                          {capability.state === "ready" ||
-                          capability.state === "update_available"
+                          {ready
                             ? capability.state === "update_available"
                               ? "当前可用，可选择更新"
                               : "无需下载"

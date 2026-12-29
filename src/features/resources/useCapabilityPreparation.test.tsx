@@ -2,6 +2,8 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { LocalResourceStatus } from "../../types";
 import { useCapabilityPreparation } from "./useCapabilityPreparation";
+import { isCapabilityUsable } from "../../lib/resourceAvailability";
+import type { LocalResourceCapabilityState } from "../../types";
 
 const status = (ready = false): LocalResourceStatus => ({
   snapshotRevision: 1,
@@ -21,6 +23,30 @@ function setup(refresh = vi.fn(async () => status())) {
   }), { initialProps: { current: status() } });
   return { ...view, notice };
 }
+
+it("only allows installed and usable capabilities, even when an update is pending", () => {
+  const availability = {
+    ready: true, update_available: true, setup_required: false, not_ready: false,
+    preparing: false, root_unavailable: false, repair_required: false,
+  } satisfies Record<LocalResourceCapabilityState, boolean>;
+  for (const state of Object.keys(availability) as LocalResourceCapabilityState[]) {
+    expect(isCapabilityUsable(state)).toBe(availability[state]);
+  }
+  expect(isCapabilityUsable(undefined)).toBe(false);
+});
+
+it.each([true, false])("allows an optional update without blocking playback (initial=%s)", async initial => {
+  const usable = status(true);
+  usable.capabilities[0].state = "update_available";
+  const resume = vi.fn();
+  const { result, rerender } = setup(vi.fn(async () => initial ? usable : status()));
+  await act(async () => result.current.requestCapability("basic_media", "打开", resume));
+  expect(result.current.localResourcesOpen).toBe(!initial);
+  rerender({ current: usable });
+  await waitFor(() => expect(resume).toHaveBeenCalledTimes(1));
+  expect(result.current.pendingResourceAction).toBeNull();
+  expect(result.current.localResourcesOpen).toBe(false);
+});
 
 it("does not reopen or resume a request dismissed while its status refresh was pending", async () => {
   const request = deferred();

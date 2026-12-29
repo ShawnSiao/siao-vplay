@@ -8,7 +8,7 @@ import { locationResult } from "./test-fixtures/resourceLocation";
 import { createLearningTaskFixture } from "./test-fixtures/learning";
 import { verifyBackgroundTranscription } from "./appTranscriptionCompletionTest";
 import { verifyNewTranslationWhileWatching } from "./appTranslationWatchingTest";
-import { verifyDismissedResourceAction, verifySelectedResourceResume } from "./appResourcePreparationTest";
+import { verifyDismissedResourceAction, verifySelectedResourceResume, verifyUrlResources } from "./appResourcePreparationTest";
 import { verifyStaleTranscriptionPreparation, verifyLocalImportShortcut, verifyTranscriptionChoicesResume } from "./appTranscriptionPreparationTest";
 import { subtitleMetadata } from "./features/subtitle-revision/subtitleMetadata";
 import { createTranslationTask, translationDispatchFixture } from "./test-fixtures/translation";
@@ -2335,36 +2335,14 @@ describe("App", () => {
     expect(desktopMocks.prepareLocalCapability).not.toHaveBeenCalled();
   });
 
-  it("opens URL import directly even when optional import resources are not ready", async () => {
-    const urlNotReady: LocalResourceStatus = {
-      ...readyLocalResourceStatus,
-      capabilities: readyLocalResourceStatus.capabilities.map((capability) =>
-        capability.id === "url_import"
-          ? {
-              ...capability,
-              state: "not_ready",
-              missingResourceIds: ["yt-dlp"],
-            }
-          : capability,
-      ),
-    };
-    desktopMocks.getLocalResourceStatus.mockImplementation(
-      async () => urlNotReady,
-    );
-
-    render(<App />);
-    await screen.findByText(/\d+ 项本地功能已准备/);
-    fireEvent.click(await getAddMediaCommand(/从公开链接导入/));
-
-    expect(
-      await screen.findByRole("dialog", { name: "从 URL 导入视频" }),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText("视频 URL")).toBeVisible();
-    expect(
-      screen.queryByRole("dialog", { name: "设置" }),
-    ).not.toBeInTheDocument();
-    expect(desktopMocks.prepareLocalCapability).not.toHaveBeenCalled();
-  });
+  it.each([
+    ["basic_media", remotePreview.originalUrl, "dismiss"],
+    ["url_import", youtubePreview.originalUrl, "dismiss"],
+    ["basic_media", remotePreview.originalUrl, "prepare"],
+    ["url_import", youtubePreview.originalUrl, "prepare"],
+  ] as const)("defers %s for %s until needed and handles %s", (id, url, action) =>
+    verifyUrlResources({ desktopMocks, readyLocalResourceStatus, getAddMediaCommand }, id, url, action),
+  );
 
   it("resumes the selected local video after basic media support is ready", () =>
     verifySelectedResourceResume({ desktopMocks, readyLocalResourceStatus, project, getAddMediaCommand }),

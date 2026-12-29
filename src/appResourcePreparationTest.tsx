@@ -10,6 +10,54 @@ type Context = {
   getAddMediaCommand: (name: RegExp) => Promise<HTMLElement>;
 };
 
+type UrlContext = Pick<Context, "readyLocalResourceStatus" | "getAddMediaCommand"> & {
+  desktopMocks: Record<"prepareLocalCapability" | "getLocalResourceStatus" | "inspectYouTubeUrl" | "importRemoteMediaUrl" | "importYouTubeUrl", Mock>;
+};
+
+export async function verifyUrlResources(
+  { desktopMocks, readyLocalResourceStatus, getAddMediaCommand }: UrlContext,
+  id: "basic_media" | "url_import", url: string, action: "prepare" | "dismiss",
+) {
+  const isPage = id === "url_import";
+  const resource = isPage ? "yt-dlp" : "ffmpeg-cpu";
+  let revision = 0;
+  let current: LocalResourceStatus = {
+    ...readyLocalResourceStatus,
+    capabilities: readyLocalResourceStatus.capabilities.map(item => item.id === id
+      ? { ...item, state: "not_ready", missingResourceIds: [resource] } : item),
+  };
+  desktopMocks.getLocalResourceStatus.mockImplementation(async () => ({ ...current, snapshotRevision: ++revision }));
+  desktopMocks.prepareLocalCapability.mockImplementation(async (capabilityId, pendingActionId) => {
+    current = readyLocalResourceStatus;
+    return { capabilityId, pendingActionId, state: "preparing", resourceIds: [resource],
+      readyResourceIds: [], taskIds: ["00000000-0000-4000-8000-000000000021"] };
+  });
+  render(<App />);
+  fireEvent.click(await getAddMediaCommand(/从公开链接导入/));
+  fireEvent.change(await screen.findByLabelText("视频 URL"), { target: { value: url } });
+  expect(screen.queryByRole("dialog", { name: "设置" })).not.toBeInTheDocument();
+  expect(desktopMocks.prepareLocalCapability).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "检查 URL" }));
+  if (!isPage) fireEvent.click(await screen.findByRole("button", { name: "确认并导入" }));
+  const settings = await screen.findByRole("dialog", { name: "设置" });
+  expect(settings).toHaveTextContent(isPage ? "继续检查视频链接" : "继续导入视频");
+  expect(desktopMocks.inspectYouTubeUrl).not.toHaveBeenCalled();
+  expect(desktopMocks.importRemoteMediaUrl).not.toHaveBeenCalled();
+  expect(desktopMocks.importYouTubeUrl).not.toHaveBeenCalled();
+  if (action === "dismiss") {
+    fireEvent.click(within(settings).getByRole("button", { name: "关闭" }));
+    expect(await screen.findByLabelText("视频 URL")).toHaveValue(url);
+    expect(screen.getByRole("button", { name: isPage ? "检查 URL" : "确认并导入" })).toBeEnabled();
+    return;
+  }
+  fireEvent.click(within(settings).getByRole("button", { name: "开始准备所选功能" }));
+  const resumed = isPage ? desktopMocks.inspectYouTubeUrl : desktopMocks.importRemoteMediaUrl;
+  await waitFor(() => expect(resumed).toHaveBeenCalledTimes(1));
+  expect(resumed.mock.calls[0][0]).toBe(url);
+  expect(desktopMocks.importYouTubeUrl).not.toHaveBeenCalled();
+  expect(desktopMocks.prepareLocalCapability).toHaveBeenCalledWith(id, expect.any(String));
+}
+
 export async function verifyDismissedResourceAction({ desktopMocks, readyLocalResourceStatus, project, getAddMediaCommand }: Context) {
     let currentStatus: LocalResourceStatus = {
       ...readyLocalResourceStatus,

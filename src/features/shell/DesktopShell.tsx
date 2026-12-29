@@ -1,3 +1,4 @@
+import { isCapabilityUsable } from "../../lib/resourceAvailability";
 import { NavigationIcon } from "../../components/NavigationIcon";
 import { useEffect, useRef, type ReactNode } from "react";
 
@@ -96,10 +97,10 @@ export function DesktopShell({
   const playerActive = activeView === "player";
   const readyCapabilityCount =
     localResourceStatus?.capabilities.filter(
-      (capability) => capability.state === "ready",
+      (capability) => isCapabilityUsable(capability.state),
     ).length ?? 0;
   const basicMediaReady = localResourceStatus?.capabilities.some(
-    (capability) => capability.id === "basic_media" && capability.state === "ready",
+    (capability) => capability.id === "basic_media" && isCapabilityUsable(capability.state),
   );
   const localResourceLabel = previewMode
     ? "浏览器预览"

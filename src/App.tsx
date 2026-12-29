@@ -1014,6 +1014,8 @@ export default function App() {
 
       {remoteUrlDialogOpen ? (
         <RemoteUrlDialog
+          requestCapability={requestCapability}
+          preparingResources={localResourcesOpen}
           previewMode={!isDesktopApp}
           onClose={() => setRemoteUrlDialogOpen(false)}
           onImported={(project) => {

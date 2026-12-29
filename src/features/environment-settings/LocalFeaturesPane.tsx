@@ -1,3 +1,4 @@
+import { isCapabilityUsable } from "../../lib/resourceAvailability";
 import {
   LocalResourcesDialog,
   type PendingResourceAction,
@@ -18,7 +19,7 @@ export function LocalFeaturesPane({
   onNotice,
 }: LocalFeaturesPaneProps) {
   const readyCount = controller.status?.capabilities.filter(
-    (capability) => capability.state === "ready" || capability.state === "update_available",
+    (capability) => isCapabilityUsable(capability.state),
   ).length ?? 0;
   const totalCount = controller.status?.capabilities.length ?? 0;
 

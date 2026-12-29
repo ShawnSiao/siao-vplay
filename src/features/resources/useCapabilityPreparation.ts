@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { LocalResourceStatus } from "../../types";
 import { userFacingCommandError } from "../../lib/userFacingError";
 import type { PendingResourceAction } from "./pendingResourceAction";
+import { isCapabilityUsable } from "../../lib/resourceAvailability";
 
 type PendingResourceResume = PendingResourceAction & { resume: () => Promise<void> | void; isCurrent: () => boolean };
 type IsCurrentOpening = () => boolean;
@@ -59,7 +60,7 @@ export function useCapabilityPreparation({ isDesktopApp, localResourceStatus, re
       const capability = currentStatus.capabilities.find(
         (item) => item.id === capabilityId,
       );
-      if (capability?.state === "ready") {
+      if (isCapabilityUsable(capability?.state)) {
         await resume();
         return;
       }
@@ -101,7 +102,7 @@ export function useCapabilityPreparation({ isDesktopApp, localResourceStatus, re
     const capability = localResourceStatus?.capabilities.find(
       (item) => item.id === pending.capabilityId,
     );
-    if (capability?.state !== "ready") {
+    if (!isCapabilityUsable(capability?.state)) {
       return;
     }
     const timer = window.setTimeout(() => {
