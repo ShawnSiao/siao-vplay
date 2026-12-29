@@ -1,7 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::params;
-use serde_json::Value;
 
 use super::{
     task_types::AiTaskError,
@@ -153,7 +152,7 @@ pub fn record_provider_output(
     kind: AiTaskKind,
     task_id: &str,
     request_id: Option<&str>,
-    usage: Option<&Value>,
+    usage: Option<&super::usage::TokenUsage>,
 ) -> Result<(), AiTaskError> {
     let usage_json = usage.map(serde_json::to_string).transpose()?;
     let query = format!(

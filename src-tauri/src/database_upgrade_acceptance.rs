@@ -1,4 +1,4 @@
-use crate::store::ProjectStore;
+use crate::store::{CURRENT_SCHEMA_VERSION, ProjectStore};
 use rusqlite::{Connection, OpenFlags, backup::Backup, types::Value};
 
 fn assets(database: &Connection) -> Vec<Vec<Vec<Value>>> {
@@ -39,9 +39,9 @@ fn real_old_database_snapshot_preserves_assets_and_backup() {
         .unwrap();
     drop(source);
     let before = assets(&snapshot);
-    let version = super::check_version(&snapshot, 21).unwrap();
+    let version = super::check_version(&snapshot, CURRENT_SCHEMA_VERSION).unwrap();
     assert!(
-        (1..21).contains(&version),
+        (1..CURRENT_SCHEMA_VERSION).contains(&version),
         "requires a genuinely older schema"
     );
     drop(snapshot);
@@ -51,7 +51,7 @@ fn real_old_database_snapshot_preserves_assets_and_backup() {
         before == assets(&migrated),
         "user assets changed during upgrade"
     );
-    assert_eq!(super::check_version(&migrated, 21).unwrap(), 21);
+    assert_eq!(super::check_version(&migrated, CURRENT_SCHEMA_VERSION).unwrap(), CURRENT_SCHEMA_VERSION);
     let integrity: String = migrated
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .unwrap();
@@ -70,7 +70,7 @@ fn real_old_database_snapshot_preserves_assets_and_backup() {
     assert_eq!(backups.len(), 1);
     let backup =
         Connection::open_with_flags(&backups[0], OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    assert_eq!(super::check_version(&backup, 21).unwrap(), version);
+    assert_eq!(super::check_version(&backup, CURRENT_SCHEMA_VERSION).unwrap(), version);
     assert!(
         before == assets(&backup),
         "backup assets differ from pre-upgrade snapshot"
@@ -87,7 +87,7 @@ fn real_old_database_snapshot_preserves_assets_and_backup() {
     drop(recovered);
     let recovered_store = ProjectStore::open(&recovered_path).unwrap();
     let recovered = Connection::open(&recovered_path).unwrap();
-    assert_eq!(super::check_version(&recovered, 21).unwrap(), 21);
+    assert_eq!(super::check_version(&recovered, CURRENT_SCHEMA_VERSION).unwrap(), CURRENT_SCHEMA_VERSION);
     assert!(before == assets(&recovered), "restored assets differ");
     let project_ids: Vec<String> = recovered
         .prepare("SELECT id FROM projects")
@@ -113,6 +113,6 @@ fn real_old_database_snapshot_preserves_assets_and_backup() {
         "assets changed on reopen"
     );
     println!(
-        "schema {version} -> 21: assets, backup recovery, project loading, integrity and reopen verified"
+        "schema {version} -> {CURRENT_SCHEMA_VERSION}: assets, backup recovery, project loading, integrity and reopen verified"
     );
 }

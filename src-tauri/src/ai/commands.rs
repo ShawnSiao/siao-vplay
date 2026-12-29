@@ -24,6 +24,19 @@ pub async fn get_ai_service_settings() -> Result<AiServiceSettings, AiCommandErr
 }
 
 #[tauri::command]
+pub async fn get_ai_service_usage(
+    store: State<'_, ProjectStore>,
+    service_id: String,
+) -> Result<super::usage::AiServiceUsage, AiCommandError> {
+    let store = store.inner().clone();
+    run(move || {
+        super::usage::read(&store, &service_id)
+            .map_err(|_| AiCommandError::task("usage_unavailable", "暂时无法读取用量".into(), true, None))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn save_ai_service(
     input: SaveAiServiceInput,
 ) -> Result<AiServiceSettings, AiCommandError> {

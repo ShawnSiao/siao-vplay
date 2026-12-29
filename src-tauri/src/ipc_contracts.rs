@@ -36,6 +36,7 @@ fn committed_schemas_match_rust() {
         }], manual_entry_allowed: true },
     ]);
     check_schema("ai-model-list", &models);
+    check_schema("ai-service-usage", &serialized_schema::<crate::ai::usage::AiServiceUsage>());
     use crate::ai::types::NetworkSettings;
     // Output contracts require nullable fields that Serde always emits.
     let generator = schemars::generate::SchemaSettings::draft2020_12().for_serialize().into_generator();

@@ -23,6 +23,7 @@ mod task_persistence;
 mod task_types;
 pub(crate) mod translation_api;
 pub(crate) mod types;
+pub(crate) mod usage;
 
 use std::path::Path;
 

@@ -2,12 +2,13 @@ use serde_json::Value;
 
 use super::{
     connection,
-    providers::{self, GenerationInput, ProviderFailure, ProviderOutput},
+    providers::{GenerationInput, ProviderFailure, ProviderOutput},
     request_coordinator::global_request_coordinator,
     types::AiExecutionTarget,
 };
 
 pub(crate) struct SummaryProviderInput<'a> {
+    pub retry: bool,
     pub service_config_id: &'a str,
     pub service_revision: u64,
     pub model_id: &'a str,
@@ -53,7 +54,9 @@ pub(crate) fn generate(
     let _permit = global_request_coordinator()
         .acquire_summary_cancellable(lane, || cancelled())?
         .ok_or(super::AiError::Cancelled)?;
-    providers::generate(
+    super::usage::generate(
+        store,
+        super::usage::Activity::Summary { retry: input.retry },
         &service,
         &GenerationInput {
             model_id: input.model_id.to_owned(),

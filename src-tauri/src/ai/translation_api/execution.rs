@@ -1,10 +1,12 @@
 use super::super::{
     AiError, connection,
-    providers::{self, GenerationInput},
+    providers::GenerationInput,
     request_coordinator::global_request_coordinator,
     task_cancellation,
+    task_persistence::AiTaskKind,
     task_types::AiTaskError,
     types::AiExecutionTarget,
+    usage::{self, Activity},
 };
 use super::{
     policy,
@@ -50,7 +52,9 @@ pub(super) fn run(store: &ProjectStore, id: &str, receiver: &Receiver) -> Result
             },
             Some(receiver.service_revision),
         )?;
-        let output = providers::generate(
+        let output = usage::generate(
+            store,
+            Activity::Task(AiTaskKind::Translation),
             &service,
             &GenerationInput {
                 model_id: receiver.model_id.clone(),

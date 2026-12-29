@@ -148,6 +148,13 @@
 .environment-advanced > button { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: space-between; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: 4px; color: var(--text-secondary); background: #171c22; }
 .environment-advanced > button span:last-child { color: var(--text-muted); font-size: 12px; }
 .environment-advanced > label { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border-subtle); border-top: 0; color: var(--text-muted); font-size: 12px; background: #12171c; }
+.environment-usage { min-width: 0; margin-top: 8px; }
+.environment-usage-detail { padding: 8px 12px; border: 1px solid var(--border-subtle); border-top: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.7; font-variant-numeric: tabular-nums; }
+.environment-usage-detail section + section { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-subtle); }
+.environment-usage-detail strong { overflow-wrap: anywhere; }
+.environment-usage-detail section div { display: flex; flex-wrap: wrap; column-gap: 14px; }
+.environment-usage-detail p { margin: 8px 0 0; color: var(--text-muted); }
+.environment-usage-detail .button { margin-left: auto; font-size: inherit; }
 
 .environment-scope-card,
 .environment-privacy-note,

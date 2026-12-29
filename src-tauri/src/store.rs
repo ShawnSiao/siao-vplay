@@ -22,7 +22,7 @@ use crate::domain::{
 };
 use crate::library::migration::{self as library_migration, MigrationError};
 
-const CURRENT_SCHEMA_VERSION: i64 = 21;
+pub(crate) const CURRENT_SCHEMA_VERSION: i64 = 22;
 
 #[derive(Clone, Debug)]
 pub(crate) struct RemoteImportProvenance {
@@ -893,6 +893,9 @@ impl ProjectStore {
         }
         if current_version < 21 {
             project_cleanup::migrate(connection, now_ms()?)?;
+        }
+        if current_version < 22 {
+            crate::ai::usage::migrate(connection, now_ms()?)?;
         }
         Ok(())
     }

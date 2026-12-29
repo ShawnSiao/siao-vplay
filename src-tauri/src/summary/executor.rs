@@ -304,6 +304,7 @@ fn run_api(
     loop {
         let response = summary_provider::generate(
             SummaryProviderInput {
+                retry: retry > 0,
                 service_config_id: service,
                 service_revision: revision,
                 model_id: model,

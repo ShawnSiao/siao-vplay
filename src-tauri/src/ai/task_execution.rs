@@ -1,6 +1,6 @@
 use super::{
     active_execution::ApiExecutionLease,
-    providers::{self, GenerationInput, ProviderOutput},
+    providers::{GenerationInput, ProviderOutput},
     request_coordinator::global_request_coordinator,
     task_persistence::{self, AiTaskKind},
     task_types::AiTaskError,
@@ -47,7 +47,7 @@ pub(crate) fn execute(
     let _permit = global_request_coordinator()
         .acquire_interactive_cancellable(lane, || cancelled())?
         .ok_or(super::AiError::Cancelled)?;
-    let output = providers::generate(service, &input)?;
+    let output = super::usage::generate(store, super::usage::Activity::Task(kind), service, &input)?;
     task_persistence::record_provider_output(
         store,
         kind,

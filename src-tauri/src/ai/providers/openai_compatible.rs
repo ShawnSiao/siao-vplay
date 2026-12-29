@@ -68,7 +68,7 @@ pub fn generate(
             .and_then(Value::as_str)
             .map(str::to_owned)
             .or(request_id),
-        usage: payload.get("usage").cloned(),
+        usage: crate::ai::usage::TokenUsage::read(service.protocol, &payload),
     })
 }
 

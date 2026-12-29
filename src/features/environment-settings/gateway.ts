@@ -34,6 +34,19 @@ export async function getAiServiceSettings(): Promise<AiServiceSettings> {
   return parseServiceSettings(await invoke<unknown>("get_ai_service_settings"));
 }
 
+export async function getAiServiceUsage(serviceId: string) {
+  const [value, { default: validate }] = await Promise.all([
+    invoke<unknown>("get_ai_service_usage", { serviceId }),
+    import("../../generated/ai-service-usage.validator.mjs"),
+  ]);
+  if (!validate(value) || value.entries.some((row) =>
+    row.failures > row.attempts || row.retries > row.attempts ||
+    [row.input, row.output, row.cached].some(({ tokens, reports }) =>
+      reports > row.attempts || (reports === 0 && tokens !== 0))
+  )) throw new Error("AI 用量记录无效");
+  return value;
+}
+
 export async function saveAiService(
   expectedRevision: number,
   draft: AiServiceDraft,

@@ -79,6 +79,7 @@ pub(crate) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         crate::commands::get_local_resource_diagnostic_summary,
         crate::commands::get_local_resource_third_party_notices,
         crate::ai::commands::get_ai_service_settings,
+        crate::ai::commands::get_ai_service_usage,
         crate::ai::commands::save_ai_service,
         crate::ai::commands::delete_ai_service,
         crate::ai::commands::set_default_ai_service,

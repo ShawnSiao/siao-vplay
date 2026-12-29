@@ -1,0 +1,94 @@
+{
+  "$defs": {
+    "ReportedTokens": {
+      "properties": {
+        "reports": {
+          "format": "int64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "int64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tokens",
+        "reports"
+      ],
+      "type": "object"
+    },
+    "UsageEntry": {
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "attempts": {
+          "format": "int64",
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "cached": {
+          "$ref": "#/$defs/ReportedTokens"
+        },
+        "elapsedMs": {
+          "format": "int64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "failures": {
+          "format": "int64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "input": {
+          "$ref": "#/$defs/ReportedTokens"
+        },
+        "modelId": {
+          "type": "string"
+        },
+        "output": {
+          "$ref": "#/$defs/ReportedTokens"
+        },
+        "retries": {
+          "format": "int64",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "modelId",
+        "activity",
+        "attempts",
+        "failures",
+        "retries",
+        "elapsedMs",
+        "input",
+        "output",
+        "cached"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "entries": {
+      "items": {
+        "$ref": "#/$defs/UsageEntry"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "entries"
+  ],
+  "title": "AiServiceUsage",
+  "type": "object"
+}

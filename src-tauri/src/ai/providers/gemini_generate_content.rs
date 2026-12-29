@@ -82,7 +82,7 @@ pub fn generate(
     Ok(ProviderOutput {
         output_text,
         provider_request_id: request_id,
-        usage: payload.get("usageMetadata").cloned(),
+        usage: crate::ai::usage::TokenUsage::read(service.protocol, &payload),
     })
 }
 

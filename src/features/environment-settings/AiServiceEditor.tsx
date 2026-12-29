@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { AiServiceUsagePanel } from "./AiServiceUsagePanel";
 import type { EnvironmentSettingsController } from "./useEnvironmentSettings";
 
 function Toggle({ checked, disabled = false, label, onChange }: {
@@ -149,6 +150,7 @@ export function AiServiceEditor({ controller }: { controller: EnvironmentSetting
           </div>
         </div>
 
+        {service ? <AiServiceUsagePanel serviceId={service.id} /> : null}
         <div className="environment-scope-card">
           <strong>发送范围</strong>
           <span>✓ 当前播放点之前的字幕</span>

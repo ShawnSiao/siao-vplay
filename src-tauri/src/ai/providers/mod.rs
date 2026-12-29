@@ -45,7 +45,7 @@ pub struct GenerationInput {
 pub struct ProviderOutput {
     pub output_text: String,
     pub provider_request_id: Option<String>,
-    pub usage: Option<Value>,
+    pub usage: Option<super::usage::TokenUsage>,
 }
 
 #[derive(Debug)]
