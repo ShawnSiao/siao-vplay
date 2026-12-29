@@ -960,6 +960,7 @@ export default function App() {
       {revisionDialogOpen && activeProject ? (
         <SubtitleHistoryLoader
           key={`revision:${sessionId}`}
+          revisionLanguage={translationTracks.language}
           projectId={activeProject.id}
           onClose={() => setRevisionDialogOpen(false)}
         >{({ currentVersions, history, pagination }) => (
@@ -987,19 +988,16 @@ export default function App() {
       {deliveryDialogOpen && activeProject ? (
         <SubtitleHistoryLoader
           key={`delivery:${sessionId}`}
+          revisionLanguage={null}
           projectId={activeProject.id}
           onClose={() => setDeliveryDialogOpen(false)}
-        >{({ currentVersions, history, pagination }) => (
+        >{({ history, pagination }) => (
         <SubtitleDeliveryDialog
           project={activeProject}
           historyPagination={pagination}
           versions={history}
-          currentSubtitle={
-            currentVersions.find(
-              (version) => version.role === "original" && version.isCurrent,
-            ) ?? null
-          }
-          currentTranslation={resolveTranslationTracks(currentVersions, translationTracks.language).current}
+          currentSubtitle={history.find(version => version.role === "original" && version.isCurrent) ?? null}
+          currentTranslation={resolveTranslationTracks(history, translationTracks.language).current}
           onClose={() => setDeliveryDialogOpen(false)}
         />
         )}</SubtitleHistoryLoader>

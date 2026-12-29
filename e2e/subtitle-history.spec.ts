@@ -7,12 +7,12 @@ test("history read failure can be retried and the loaded revision dialog closes 
     const state = window as unknown as { historyFixture: Record<string, unknown>; historyFail: boolean; historyMalformed: boolean; __TAURI_INTERNALS__: unknown };
     state.historyFail = true;
     state.historyMalformed = true;
-    state.__TAURI_INTERNALS__ = { invoke: async (command: string, input: { includeHistory: boolean }) => {
+    state.__TAURI_INTERNALS__ = { invoke: async (command: string) => {
       if (state.historyFail) throw new Error("历史读取暂时失败");
-      if (command === "list_subtitle_versions" && input.includeHistory === false) return [state.historyMalformed ? { ...state.historyFixture, preflight: {} } : state.historyFixture];
-      if (command === "list_subtitle_metadata_page") {
+      if (command === "get_playback_subtitles" || command === "list_subtitle_metadata_page") {
         const metadata = Object.fromEntries(Object.entries(state.historyFixture).filter(([key]) => ["id", "trackId", "projectId", "role", "versionNumber", "status", "sourceLabel", "languageCode", "createdAtMs", "isCurrent"].includes(key)));
         const current = { ...metadata, segmentCount: (state.historyFixture.segments as unknown[]).length };
+        if (command === "get_playback_subtitles") return [[current], [state.historyMalformed ? { ...state.historyFixture, preflight: {} } : state.historyFixture]];
         return { projectId: metadata.projectId, offset: 0, totalCount: 2, nextOffset: null, snapshotToken: "a".repeat(64),
           currentVersions: [current], items: [current, { ...metadata, id: "historical-version", isCurrent: false, segmentCount: 75 }] };
       }
@@ -49,10 +49,10 @@ test("history pages preserve a draft through failure and keyboard navigation at 
     const state = window as unknown as { historyFixture: Record<string, unknown>; failNext: boolean; __TAURI_INTERNALS__: unknown };
     state.failNext = true;
     state.__TAURI_INTERNALS__ = { invoke: async (command: string, args: { input: { offset: number } }) => {
-      if (command === "list_subtitle_versions") return [state.historyFixture];
-      if (command !== "list_subtitle_metadata_page") throw new Error("Unexpected history request");
       const metadata = Object.fromEntries(Object.entries(state.historyFixture).filter(([key]) => ["id", "trackId", "projectId", "role", "versionNumber", "status", "sourceLabel", "languageCode", "createdAtMs", "isCurrent"].includes(key)));
       const current = { ...metadata, segmentCount: (state.historyFixture.segments as unknown[]).length };
+      if (command === "get_playback_subtitles") return [[current], [state.historyFixture]];
+      if (command !== "list_subtitle_metadata_page") throw new Error("Unexpected history request");
       const all = [...Array.from({ length: 30 }, (_, index) => ({ ...current, id: `history-${30 - index}`,
         sourceLabel: `历史来源 ${30 - index}`, versionNumber: 31 - index, isCurrent: false })), current];
       const offset = args.input.offset;
@@ -95,7 +95,6 @@ test("delivery keeps the selected version and confirmation when paging", async (
   await page.evaluate(() => {
     const state = window as unknown as { historyFixture: Record<string, unknown>; __TAURI_INTERNALS__: unknown };
     state.__TAURI_INTERNALS__ = { invoke: async (command: string, args: { input: { offset: number } }) => {
-      if (command === "list_subtitle_versions") return [state.historyFixture];
       if (command === "list_subtitle_burn_jobs") return [];
       if (command !== "list_subtitle_metadata_page") throw new Error("Unexpected delivery request");
       const metadata = Object.fromEntries(Object.entries(state.historyFixture).filter(([key]) => ["id", "trackId", "projectId", "role", "versionNumber", "status", "sourceLabel", "languageCode", "createdAtMs", "isCurrent"].includes(key)));

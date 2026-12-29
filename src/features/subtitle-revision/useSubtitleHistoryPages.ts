@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { commandError, listSubtitleVersions } from "../../lib/desktop";
+import { commandError, getPlaybackSubtitles } from "../../lib/desktop";
 import { readSubtitleMetadataPage } from "../../lib/subtitleMetadataPageGateway";
 import type { SubtitleMetadataPage } from "../../generated/subtitle-metadata-page";
 import type { SubtitleVersion } from "../../types";
@@ -9,7 +9,21 @@ export type HistoryPagination = { offset: number; count: number; totalCount: num
 type Catalog = { currentVersions: SubtitleVersion[]; page: SubtitleMetadataPage };
 const PAGE_SIZE = 24;
 
-export function useSubtitleHistoryPages(projectId: string) {
+async function loadCatalog(projectId: string, revisionLanguage: string | null): Promise<Catalog> {
+  const [tracks, page] = await Promise.all([
+    revisionLanguage === null ? null : getPlaybackSubtitles(projectId, revisionLanguage),
+    readSubtitleMetadataPage(projectId, 0),
+  ]);
+  if (tracks) {
+    const counts = new Map(page.currentVersions.map(item => [item.id, item.segmentCount]));
+    if (tracks.inventory.length !== counts.size || tracks.inventory.some(item => counts.get(item.id) !== item.segmentCount)) {
+      throw new Error("字幕版本已变化，请重新读取");
+    }
+  }
+  return { currentVersions: tracks?.versions ?? [], page };
+}
+
+export function useSubtitleHistoryPages(projectId: string, revisionLanguage: string | null) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
@@ -19,14 +33,11 @@ export function useSubtitleHistoryPages(projectId: string) {
   const pending = useRef(false);
   useEffect(() => {
     const request = ++sequence.current;
-    void Promise.all([listSubtitleVersions(projectId, false), readSubtitleMetadataPage(projectId, 0)]).then(([versions, page]) => {
-      const currentVersions = versions.filter(version => version.isCurrent);
-      if (page.currentVersions.length !== currentVersions.length || currentVersions.some(version => !page.currentVersions.some(
-        item => item.id === version.id && item.segmentCount === version.segments.length))) throw new Error("字幕版本已变化，请重新读取");
-      if (request === sequence.current) setCatalog({ currentVersions, page });
+    void loadCatalog(projectId, revisionLanguage).then(result => {
+      if (request === sequence.current) setCatalog(result);
     }).catch((cause: unknown) => { if (request === sequence.current) setError(commandError(cause).message); });
     return () => { sequence.current += 1; pending.current = false; };
-  }, [projectId, attempt]);
+  }, [projectId, revisionLanguage, attempt]);
   const readPage = async (offset: number, reload = false) => {
     if (!catalog || pending.current) return;
     pending.current = true;

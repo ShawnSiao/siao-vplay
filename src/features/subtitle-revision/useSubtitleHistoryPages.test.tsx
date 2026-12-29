@@ -2,14 +2,33 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { useSubtitleHistoryPages } from "./useSubtitleHistoryPages";
 const mocks = vi.hoisted(() => ({ current: vi.fn(), page: vi.fn() }));
-vi.mock("../../lib/desktop", () => ({ listSubtitleVersions: mocks.current, commandError: (cause: Error) => cause }));
+vi.mock("../../lib/desktop", () => ({ getPlaybackSubtitles: mocks.current, commandError: (cause: Error) => cause }));
 vi.mock("../../lib/subtitleMetadataPageGateway", () => ({ readSubtitleMetadataPage: mocks.page }));
 const current = { id: "current", isCurrent: true, segments: [] };
 const first = { offset: 0, nextOffset: 24, totalCount: 30, snapshotToken: "a".repeat(64), currentVersions: [{ id: "current", segmentCount: 0 }], items: [{ id: "first" }] };
-beforeEach(() => { mocks.current.mockReset().mockResolvedValue([current]); mocks.page.mockReset().mockResolvedValue(first); });
+beforeEach(() => { mocks.current.mockReset().mockResolvedValue({ inventory: first.currentVersions, versions: [current] }); mocks.page.mockReset().mockResolvedValue(first); });
+
+it("reads the selected revision pair while checking the entire current inventory", async () => {
+  const selected = { ...current, id: "ja" };
+  const inventory = [...first.currentVersions, { id: "ja", segmentCount: 0 }, { id: "zh-cn", segmentCount: 15 }];
+  mocks.page.mockResolvedValue({ ...first, currentVersions: inventory });
+  mocks.current.mockResolvedValue({ inventory: [...inventory].reverse(), versions: [current, selected] });
+  const { result } = renderHook(() => useSubtitleHistoryPages("p", "ja"));
+  await waitFor(() => expect(result.current.catalog?.currentVersions).toEqual([current, selected]));
+  expect(mocks.current).toHaveBeenCalledWith("p", "ja");
+});
+
+it("rejects stale segment counts even for an unselected translation", async () => {
+  const inventory = [...first.currentVersions, { id: "zh-cn", segmentCount: 15 }];
+  mocks.current.mockResolvedValue({ inventory, versions: [current] });
+  mocks.page.mockResolvedValue({ ...first, currentVersions: [...first.currentVersions, { id: "zh-cn", segmentCount: 16 }] });
+  const { result } = renderHook(() => useSubtitleHistoryPages("p", "ja"));
+  await waitFor(() => expect(result.current.error).toContain("已变化"));
+  expect(result.current.catalog).toBeNull();
+});
 
 it("keeps the catalog on failed paging, serializes repeated clicks and retries the same snapshot", async () => {
-  const { result } = renderHook(() => useSubtitleHistoryPages("p"));
+  const { result } = renderHook(() => useSubtitleHistoryPages("p", "ja"));
   await waitFor(() => expect(result.current.catalog).not.toBeNull());
   const catalog = result.current.catalog;
   let fail!: (cause: Error) => void;
@@ -29,7 +48,7 @@ it("keeps the catalog on failed paging, serializes repeated clicks and retries t
 });
 
 it("rejects count changes and reloads only metadata without replacing working tracks", async () => {
-  const { result } = renderHook(() => useSubtitleHistoryPages("p"));
+  const { result } = renderHook(() => useSubtitleHistoryPages("p", "ja"));
   await waitFor(() => expect(result.current.catalog).not.toBeNull());
   const tracks = result.current.catalog?.currentVersions;
   mocks.page.mockResolvedValueOnce({ ...first, offset: 24, totalCount: 31 });
@@ -44,7 +63,7 @@ it("rejects count changes and reloads only metadata without replacing working tr
 });
 
 it("ignores a page completing after the owner unmounts", async () => {
-  const { result, unmount } = renderHook(() => useSubtitleHistoryPages("p"));
+  const { result, unmount } = renderHook(() => useSubtitleHistoryPages("p", "ja"));
   await waitFor(() => expect(result.current.catalog).not.toBeNull());
   const catalog = result.current.catalog;
   let finish!: (value: unknown) => void;

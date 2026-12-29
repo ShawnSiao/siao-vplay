@@ -16,7 +16,6 @@ import type {
   SubtitleExport,
   SubtitleExportFormat,
   SubtitleExportMode,
-  SubtitleVersion,
 } from "../types";
 import { Dialog } from "./Dialog";
 import { versionLabel, jobStatusLabel } from "../features/subtitle-delivery/deliveryLabels";
@@ -27,8 +26,8 @@ type SubtitleDeliveryDialogProps = {
   project: Project;
   versions: SubtitleVersionMetadata[];
   historyPagination?: HistoryPagination;
-  currentSubtitle: SubtitleVersion | null;
-  currentTranslation: SubtitleVersion | null;
+  currentSubtitle: Pick<SubtitleVersionMetadata, "id"> | null;
+  currentTranslation: Pick<SubtitleVersionMetadata, "id"> | null;
   onClose: () => void;
 };
 
