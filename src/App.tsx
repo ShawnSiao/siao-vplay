@@ -26,6 +26,7 @@ import { useLibraryController } from "./features/library/useLibraryController";
 import { usePosterQueue } from "./features/library/usePosterQueue";
 import { openProjectMediaLocation } from "./features/library/libraryGateway";
 import { mergeCurrentSubtitleVersion } from "./features/playback/currentSubtitleVersions";
+import { resolveTranslationTracks, revisionTracks, useTranslationTracks } from "./features/playback/useTranslationTracks";
 import {
   useEpisodeNavigation,
   type EpisodePlaybackContext,
@@ -267,10 +268,12 @@ export default function App() {
           window.clearTimeout(preparationTimer);
           return;
         }
-        const result = await startMediaPreparation(
-          openedProject.id,
-          shouldForceProxy,
+        const preparing = startMediaPreparation(openedProject.id, shouldForceProxy);
+        const subtitles = listSubtitleVersions(openedProject.id, false).then(
+          versions => ({ versions }),
+          (error: unknown) => ({ error }),
         );
+        const result = await preparing;
         if (operationTokenRef.current !== token) {
           window.clearTimeout(preparationTimer);
           return;
@@ -279,17 +282,11 @@ export default function App() {
         setActiveProject(openedProject);
         setPreparation(result);
         setScreen("player");
-        void listSubtitleVersions(openedProject.id, false)
-          .then((versions) => {
-            if (operationTokenRef.current === token) {
-              setSubtitleVersions(versions);
-            }
-          })
-          .catch((error: unknown) => {
-            if (operationTokenRef.current === token) {
-              setToast(userFacingCommandError(error, "subtitle"));
-            }
-          });
+        void subtitles.then(read => {
+          if (operationTokenRef.current !== token) return;
+          if ("versions" in read) setSubtitleVersions(read.versions);
+          else setToast(userFacingCommandError(read.error, "subtitle"));
+        });
         void refreshLibraryView();
       } catch (error) {
         if (operationTokenRef.current !== token) {
@@ -685,10 +682,8 @@ export default function App() {
     subtitleVersions.find(
       (version) => version.role === "original" && version.isCurrent,
     ) ?? null;
-  const currentTranslation =
-    subtitleVersions.find(
-      (version) => version.role === "translation" && version.isCurrent,
-    ) ?? null;
+  const translationTracks = useTranslationTracks(activeProjectId, subtitleVersions);
+  const currentTranslation = translationTracks.current;
   const dropFeedback = useDesktopMediaDrop({
     enabled: isDesktopApp,
     onImportMedia: importMediaPath,
@@ -714,6 +709,7 @@ export default function App() {
         mediaTitle={screen === "library" ? null : activeProject?.title ?? null}
         currentSubtitleCount={currentSubtitle?.segments.length ?? null}
         currentTranslationCount={currentTranslation?.segments.length ?? null}
+        currentTranslationLanguage={currentTranslation?.languageCode}
         canReviseSubtitles={Boolean(currentSubtitle)}
         canDeliverSubtitles={Boolean(currentSubtitle || currentTranslation)}
         libraryCounts={{
@@ -831,7 +827,7 @@ export default function App() {
             project={activeProject}
             preparation={preparation}
             currentSubtitle={currentSubtitle}
-            currentTranslation={currentTranslation}
+            translationTracks={translationTracks}
             drawerTab={shellController.state.drawerTab}
             contextMenu={shellController.state.contextMenu}
             episodeNavigation={episodeNavigation.state}
@@ -913,6 +909,7 @@ export default function App() {
             (version) => version.role === "translation",
           )}
           initialPreparationChoice={transcriptionPreparationChoice}
+          initialTargetLanguage={currentTranslation?.languageCode}
           onClose={dismissSubtitleDialog}
           onTranscriptionTracked={trackTranscription}
           onTranslationTaskCompleted={handleTranslationCompleted}
@@ -964,6 +961,7 @@ export default function App() {
             (version) => version.role === "translation",
           )}
           requestedSegmentIds={translationSegmentIds}
+          initialTargetLanguage={currentTranslation?.languageCode}
           onClose={() => {
             setTranslationDialogOpen(false);
             setTranslationSegmentIds(undefined);
@@ -984,7 +982,7 @@ export default function App() {
         >{({ currentVersions, history, pagination }) => (
         <SubtitleRevisionDialog
           project={activeProject}
-          versions={currentVersions}
+          versions={revisionTracks(currentVersions, translationTracks.language)}
           historyVersions={history}
           historyPagination={pagination}
           onClose={() => setRevisionDialogOpen(false)}
@@ -1013,12 +1011,7 @@ export default function App() {
               (version) => version.role === "original" && version.isCurrent,
             ) ?? null
           }
-          currentTranslation={
-            currentVersions.find(
-              (version) =>
-                version.role === "translation" && version.isCurrent,
-            ) ?? null
-          }
+          currentTranslation={resolveTranslationTracks(currentVersions, translationTracks.language).current}
           onClose={() => setDeliveryDialogOpen(false)}
         />
         )}</SubtitleHistoryLoader>

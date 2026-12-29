@@ -20,7 +20,7 @@ function renderControls() {
       playbackRate={1}
       subtitleMode="original"
       originalSubtitleAvailable
-      translationAvailable={false}
+      translationTracks={{ current: null, languages: [], selectLanguage: vi.fn() }}
       mediaTitle="测试视频"
       previousEpisode={null}
       nextEpisode={null}

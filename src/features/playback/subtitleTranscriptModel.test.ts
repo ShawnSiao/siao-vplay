@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { SubtitleSegment, SubtitleVersion } from "../../types";
+import { createSubtitleTimeIndex } from "./subtitleTimeIndex";
+import { createTranslationIndex } from "./translationIndex";
 import {
   buildTranscriptCues,
   findCurrentTranscriptCueIndex,
@@ -56,6 +58,44 @@ function version(
 }
 
 describe("subtitle transcript model", () => {
+  it("keeps the same source translation across offsets and arbitrary translation ordering", () => {
+    for (const offset of [-10_000, -900, 0, 450, 10_000]) {
+      const originals = Array.from({ length: 12 }, (_, index) => {
+        const start = 11_000 + index * 10_000 + offset;
+        return { ...segment(`revised-${index}`, start, start + 1_000, `source-${index}`), lineageId: `id-${index}` };
+      });
+      const translations = originals.map((item, index) => ({
+        ...segment(`translation-${index}`, item.startMs - offset, item.endMs - offset, `译文-${index}`),
+        sourceSegmentId: item.lineageId,
+      })).reverse();
+      const source = version("original", originals);
+      const target = version("translation", translations);
+      const originalAt = createSubtitleTimeIndex(originals);
+      const bilingualAt = createTranslationIndex(source, target, true);
+      const translationOnly = createTranslationIndex(source, target, false);
+      const transcript = buildTranscriptCues(source, target);
+      for (const [index, item] of originals.entries()) {
+        const time = item.startMs + 500;
+        const active = bilingualAt(time, originalAt(time));
+        expect(active?.text).toBe(`译文-${index}`);
+        expect(active?.id).toBe(transcript[index].translatedSegmentId);
+        expect(translationOnly(time - offset, originalAt(time - offset))?.id).toBe(active?.id);
+        expect(bilingualAt(item.endMs, originalAt(item.endMs))).toBeNull();
+      }
+    }
+  });
+
+  it("never pairs another source's overlapping line, but shows unpaired subtitles in gaps", () => {
+    const first = segment("first", 0, 2000, "first");
+    const second = segment("second", 1000, 3000, "second");
+    const translated = { ...segment("t", 900, 2500, "second"), sourceSegmentId: second.id };
+    const orphan = { ...segment("orphan", 0, 4000, "orphan"), sourceSegmentId: "removed" };
+    const index = createTranslationIndex(version("original", [first, second]), version("translation", [orphan, translated]), true);
+    expect(index(1500, first)).toBeNull();
+    expect(index(2000, second)).toBe(translated);
+    expect(index(3200, null)).toBe(orphan);
+  });
+
   it("keeps simultaneous speakers attached to their source when translation order differs", () => {
     const cues = buildTranscriptCues(version("original", [
       segment("speaker-a", 1_000, 3_000, "Alice: stay"),

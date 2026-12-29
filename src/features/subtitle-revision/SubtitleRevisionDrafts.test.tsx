@@ -7,7 +7,7 @@ const revise = vi.hoisted(() => vi.fn());
 const restore = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/desktop", () => ({ reviseSubtitleVersion: revise, restoreSubtitleVersion: restore, commandError: (error: Error) => error }));
 function track(role: "original" | "translation"): SubtitleVersion {
-  return { id: role, role, isCurrent: true, projectId: "p", trackId: role, versionNumber: 1,
+  return { id: role, role, isCurrent: true, projectId: "p", trackId: role, versionNumber: 1, languageCode: role === "original" ? "en" : "zh-cn",
     segments: [1, 2].map((n) => ({ id: `${role}-${n}`, lineageId: `${role}-${n}`, text: `${role} ${n}`, ordinal: n, startMs: n * 1_000, endMs: n * 1_000 + 500, issueKind: null })) } as SubtitleVersion;
 }
 function setup() {

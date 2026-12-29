@@ -28,6 +28,7 @@ import type {
 } from "../types";
 import {
   defaultTargetLanguage,
+  translationLanguages,
   translationLanguageLabel,
 } from "../config/translationLanguages";
 import { TranslationDialogFrame } from "./TranslationDialogFrame";
@@ -45,6 +46,7 @@ type TranslationDialogProps = {
   sourceVersion: SubtitleVersion | null;
   translationVersions: SubtitleVersion[];
   requestedSegmentIds?: string[];
+  initialTargetLanguage?: string;
   embedded?: boolean;
   onClose: () => void;
   onPrepareOriginal: () => void;
@@ -69,6 +71,7 @@ export function TranslationDialog({
   sourceVersion,
   translationVersions,
   requestedSegmentIds,
+  initialTargetLanguage,
   embedded = false,
   onClose,
   onPrepareOriginal,
@@ -88,9 +91,11 @@ export function TranslationDialog({
   const [sourceLanguageCode, setSourceLanguageCode] = useState(
     sourceVersion?.languageCode.toLowerCase() ?? "en",
   );
-  const [targetLanguageCode, setTargetLanguageCode] = useState(() =>
-    defaultTargetLanguage(sourceVersion?.languageCode ?? "en"),
-  );
+  const [targetLanguageCode, setTargetLanguageCode] = useState(() => {
+    const target = initialTargetLanguage?.toLowerCase();
+    return target && target !== sourceLanguageCode && translationLanguages.some(item => item.code === target)
+      ? target : defaultTargetLanguage(sourceLanguageCode);
+  });
   const codexDetection = useCodexDetection(getCodexRuntimeStatus);
   const { runtime } = codexDetection;
   const [dispatch, setDispatch] = useState<TranslationDispatchPreview | null>(null);

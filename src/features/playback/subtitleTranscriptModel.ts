@@ -24,10 +24,9 @@ function rangesOverlap(first: SubtitleSegment, second: SubtitleSegment) {
   return first.startMs < second.endMs && second.startMs < first.endMs;
 }
 
-function createCue(
-  original: SubtitleSegment | undefined,
-  translation: SubtitleSegment | undefined,
-): TranscriptCue {
+type SubtitlePair = { original?: SubtitleSegment; translation?: SubtitleSegment };
+
+function createCue({ original, translation }: SubtitlePair): TranscriptCue {
   return {
     key: `original:${original?.id ?? "none"}|translation:${translation?.id ?? "none"}`,
     startMs: original?.startMs ?? translation!.startMs,
@@ -39,14 +38,14 @@ function createCue(
   };
 }
 
-export function buildTranscriptCues(
+export function pairSubtitleSegments(
   originalVersion: SubtitleVersion | null,
   translatedVersion: SubtitleVersion | null,
   startMatchThresholdMs = transcriptStartMatchThresholdMs,
-): TranscriptCue[] {
+): SubtitlePair[] {
   const allOriginals = orderedSegments(originalVersion);
   const allTranslations = orderedSegments(translatedVersion);
-  const cues: TranscriptCue[] = [];
+  const pairs: SubtitlePair[] = [];
   const originalById = new Map(allOriginals.map((segment) => [segment.id, segment]));
   const originalByLineage = new Map<string, SubtitleSegment | null>();
   for (const segment of allOriginals) {
@@ -62,9 +61,9 @@ export function buildTranscriptCues(
       ?? originalByLineage.get(translation.sourceSegmentId);
     if (original && !matchedOriginals.has(original.id)) {
       matchedOriginals.add(original.id);
-      cues.push(createCue(original, translation));
+      pairs.push({ original, translation });
     } else {
-      cues.push(createCue(undefined, translation));
+      pairs.push({ translation });
     }
   }
   const originals = allOriginals.filter((segment) => !matchedOriginals.has(segment.id));
@@ -79,12 +78,12 @@ export function buildTranscriptCues(
     const original = originals[originalIndex];
     const translation = translations[translationIndex];
     if (!original) {
-      cues.push(createCue(undefined, translation));
+      pairs.push({ translation });
       translationIndex += 1;
       continue;
     }
     if (!translation) {
-      cues.push(createCue(original, undefined));
+      pairs.push({ original });
       originalIndex += 1;
       continue;
     }
@@ -97,31 +96,39 @@ export function buildTranscriptCues(
       const nextOriginal = originals[originalIndex + 1];
       const nextTranslation = translations[translationIndex + 1];
       if (nextOriginal && Math.abs(nextOriginal.startMs - translation.startMs) < distance) {
-        cues.push(createCue(original, undefined));
+        pairs.push({ original });
         originalIndex += 1;
         continue;
       }
       if (nextTranslation && Math.abs(original.startMs - nextTranslation.startMs) < distance) {
-        cues.push(createCue(undefined, translation));
+        pairs.push({ translation });
         translationIndex += 1;
         continue;
       }
-      cues.push(createCue(original, translation));
+      pairs.push({ original, translation });
       originalIndex += 1;
       translationIndex += 1;
       continue;
     }
 
     if (original.startMs < translation.startMs) {
-      cues.push(createCue(original, undefined));
+      pairs.push({ original });
       originalIndex += 1;
     } else {
-      cues.push(createCue(undefined, translation));
+      pairs.push({ translation });
       translationIndex += 1;
     }
   }
 
-  return cues.sort(
+  return pairs;
+}
+
+export function buildTranscriptCues(
+  originalVersion: SubtitleVersion | null,
+  translatedVersion: SubtitleVersion | null,
+  startMatchThresholdMs = transcriptStartMatchThresholdMs,
+): TranscriptCue[] {
+  return pairSubtitleSegments(originalVersion, translatedVersion, startMatchThresholdMs).map(createCue).sort(
     (first, second) =>
       first.startMs - second.startMs || first.endMs - second.endMs,
   );

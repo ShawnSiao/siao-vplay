@@ -3,6 +3,7 @@ import { readMockSubtitlePage } from "./test/subtitleHistoryPageMock";
 import { confirmProjectDeletion } from "./test/confirmProjectDeletion";
 import { verifyRejectedStartupStatus } from "./appStartupStatusTest";
 import { verifySummaryWhileWatchingOtherVideo } from "./appSummaryActivityTest";
+import { verifyTranslationTracks } from "./appTranslationTracksTest";
 import { verifyPreparationStorageSettings, verifySettingsEscapeLayers, verifyCodexRedetectClick } from "./appSettingsEscapeTest";
 import { locationResult } from "./test-fixtures/resourceLocation";
 import { createLearningTaskFixture } from "./test-fixtures/learning";
@@ -1341,6 +1342,20 @@ describe("App", () => {
     await waitFor(() => expect(desktopMocks.prepareProjectMedia).toHaveBeenCalledTimes(1));
     await act(async () => { release(project); });
     expect(desktopMocks.prepareProjectMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads tracks during preparation without blocking playback on the subtitle response", async () => {
+    let ready!: (value: MediaPreparation) => void;
+    let tracks!: (value: SubtitleVersion[]) => void;
+    desktopMocks.prepareProjectMedia.mockImplementationOnce(() => new Promise(resolve => { ready = resolve; }));
+    desktopMocks.listSubtitleVersions.mockImplementationOnce(() => new Promise(resolve => { tracks = resolve; }));
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "打开最近观看的 雨站台" }));
+    await waitFor(() => expect(tracks).toBeTypeOf("function"));
+    expect(screen.queryByLabelText("视频画面，单击播放或暂停")).not.toBeInTheDocument();
+    await act(async () => ready(preparation));
+    expect(await screen.findByLabelText("视频画面，单击播放或暂停")).toBeInTheDocument();
+    await act(async () => tracks([]));
   });
 
   it("prepares a project before opening the player", async () => {
@@ -2976,6 +2991,9 @@ describe("App", () => {
       await screen.findByText("已从版本 1 创建恢复版本。"),
     ).toBeInTheDocument();
   });
+
+  it("reuses the selected playback language in revision and export", () =>
+    verifyTranslationTracks(desktopMocks, subtitleVersion, translatedVersion, getOverflowCommand));
 
   it("hands only selected original segments to the retranslation task", async () => {
     const secondOriginalSegment = {

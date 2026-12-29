@@ -34,6 +34,7 @@ describe("PlayerCaptionStack quick controls", () => {
         mode="bilingual"
         original={subtitle("original", "Original line")}
         translation={subtitle("translation", "译文")}
+        translationLanguage="ja"
         videoRef={videoRef}
         stageRef={stageRef}
         playing={false}
@@ -54,6 +55,8 @@ describe("PlayerCaptionStack quick controls", () => {
 
     const caption = screen.getByLabelText("字幕，可拖动调整位置或边缘调整尺寸");
     expect(caption).toHaveAttribute("data-text-size", "large");
+    expect(screen.getByLabelText("译文语言：日本語")).toBeInTheDocument();
+    expect(screen.getByText("译文", { selector: "p" })).toHaveAttribute("lang", "ja");
     const toggle = screen.getByRole("button", { name: "隐藏原文" });
     fireEvent.pointerDown(toggle, { button: 0, pointerId: 1 });
     fireEvent.pointerUp(toggle, { button: 0, pointerId: 1 });
@@ -81,6 +84,7 @@ describe("PlayerCaptionStack quick controls", () => {
         mode="bilingual"
         original={subtitle("original", "Original line")}
         translation={subtitle("translation", "译文")}
+        translationLanguage="zh-cn"
         videoRef={videoRef}
         stageRef={stageRef}
         playing={false}

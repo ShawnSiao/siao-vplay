@@ -23,7 +23,7 @@ describe("backgroundResultNotice", () => {
       outputId: "subtitle-1",
       message: "Agent result at C:\\private\\result.json",
     });
-    expect(completed).toMatchObject({ title: "中文字幕已准备好", tone: "success" });
+    expect(completed).toMatchObject({ title: "译文字幕已准备好", tone: "success" });
     expect(JSON.stringify(completed)).not.toMatch(/Agent|C:\\/);
   });
 });

@@ -1,4 +1,5 @@
 import type { SubtitleSegment } from "../types";
+import { translationLanguageLabel } from "../config/translationLanguages";
 import { Dialog } from "./Dialog";
 import { SubtitleHistoryPager } from "../features/subtitle-revision/SubtitleHistoryPager";
 import { useTabNavigation } from "./useTabNavigation";
@@ -42,6 +43,7 @@ export function SubtitleRevisionDialog(props: SubtitleRevisionDialogProps) {
   const { onRetranslate } = props;
   const { requestClose, dirty, role, mode, activeSegmentId, selectedIds, search, text, issueKind, findText, replaceText, offsetSeconds, busy, notice, error, currentOriginal, currentTranslation, currentVersion, filteredSegments, history, activeSegment, changeRole, setMode, setSearch, setNotice, setError, toggleSelected, selectSegment, saveSegment, replaceAcrossTrack, shiftTrack, restoreHistory, setText, setIssueKind, setFindText, setReplaceText, setOffsetSeconds } = useSubtitleRevisionController(props);
   const tabs = useTabNavigation(role, changeRole);
+  const translationLabel = currentTranslation ? translationLanguageLabel(currentTranslation.languageCode) : "译文";
   const modeTabs = useTabNavigation(mode, (value) => {
     setMode(value);
     setNotice(null);
@@ -77,7 +79,7 @@ export function SubtitleRevisionDialog(props: SubtitleRevisionDialogProps) {
             disabled={!currentTranslation}
             {...tabs.tabProps("translation")}
           >
-            简体中文
+            {translationLabel}
             <small>
               {currentTranslation
                 ? `版本 ${currentTranslation.versionNumber}`
@@ -112,7 +114,7 @@ export function SubtitleRevisionDialog(props: SubtitleRevisionDialogProps) {
             <span className="translation-empty-mark">字</span>
             <div>
               <h3>当前字幕轨还没有版本</h3>
-              <p>先准备原文字幕或生成完整简体中文字幕。</p>
+              <p>先准备原文字幕或生成完整译文。</p>
             </div>
           </div>
         ) : mode === "segments" ? (
@@ -191,7 +193,7 @@ export function SubtitleRevisionDialog(props: SubtitleRevisionDialogProps) {
                   </div>
                   <label className="field">
                     <span>
-                      {role === "original" ? "原文字幕" : "简体中文字幕"}
+                      {role === "original" ? "原文字幕" : `${translationLabel}字幕`}
                     </span>
                     <textarea
                       value={text}

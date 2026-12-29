@@ -1,6 +1,6 @@
 import type { EpisodePagination } from "../library/useCollectionEpisodePages";
 import { LearningPanel } from "../../components/LearningPanel";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { UnderstandingPanel } from "../../components/UnderstandingPanel";
 import type {
   EpisodeReference,
@@ -23,7 +23,7 @@ type PlayerAuxiliaryDrawerProps = {
   originalVersion: SubtitleVersion | null;
   translatedVersion: SubtitleVersion | null;
   activeOriginal: SubtitleSegment | null;
-  activeTranslation: SubtitleSegment | null;
+  chineseVersion: SubtitleVersion | null;
   episodeNavigation: EpisodeNavigationState;
   episodePagination?: EpisodePagination;
   switchingEpisode: boolean;
@@ -47,7 +47,7 @@ export function PlayerAuxiliaryDrawer({
   originalVersion,
   translatedVersion,
   activeOriginal,
-  activeTranslation,
+  chineseVersion,
   episodeNavigation,
   episodePagination,
   switchingEpisode,
@@ -62,6 +62,10 @@ export function PlayerAuxiliaryDrawer({
 }: PlayerAuxiliaryDrawerProps) {
   const [learningProject, setLearningProject] = useState<string | null>(null);
   if (activeTab === "learn" && learningProject !== projectId) setLearningProject(projectId);
+  // Learning and scene analysis use the Chinese track regardless of the display language.
+  const learningTranslations = useMemo(() => learningProject === projectId && chineseVersion
+    ? new Map(chineseVersion.segments.map(segment => [segment.sourceSegmentId, segment]))
+    : null, [learningProject, projectId, chineseVersion]);
   const transcriptVersionKey = `${originalVersion?.id ?? "none"}:${originalVersion?.versionNumber ?? 0}:${translatedVersion?.id ?? "none"}:${translatedVersion?.versionNumber ?? 0}`;
 
   return (
@@ -83,9 +87,9 @@ export function PlayerAuxiliaryDrawer({
           projectId={projectId}
           playbackPositionMs={positionMs}
           sourceVersion={originalVersion}
-          translationVersion={translatedVersion}
+          translationVersion={chineseVersion}
           sourceSegment={activeOriginal}
-          translationSegment={activeTranslation}
+          translationSegment={activeOriginal ? learningTranslations?.get(activeOriginal.id) ?? null : null}
           onPrepareSubtitles={onManageSubtitles}
           onClose={onClose}
           onJump={onSeekTo}
@@ -116,7 +120,7 @@ export function PlayerAuxiliaryDrawer({
           playbackCutoffMs={positionMs}
           durationMs={durationMs}
           sourceVersion={originalVersion}
-          translationVersion={translatedVersion}
+          translationVersion={chineseVersion}
           onPrepareSubtitles={onManageSubtitles}
           onClose={onClose}
           onJump={onSeekTo}
@@ -127,6 +131,7 @@ export function PlayerAuxiliaryDrawer({
           key={transcriptVersionKey}
           originalVersion={originalVersion}
           translatedVersion={translatedVersion}
+          activeOriginalId={activeOriginal?.id}
           positionMs={positionMs}
           onPause={onPausePlayback}
           onSeekTo={onSeekTo}

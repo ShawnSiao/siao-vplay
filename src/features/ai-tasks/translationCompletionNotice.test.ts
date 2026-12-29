@@ -18,3 +18,9 @@ it("retains quality warnings for background results", () => {
   expect(notice).toMatchObject({ tone: "warning", message: expect.stringContaining("2 项") });
   expect(JSON.stringify(notice)).toContain("对应视频");
 });
+
+it("uses the actual target language for a non-Chinese completion", () => {
+  const notice = translationCompletionNotice({ segmentCount: 1, validation: null, targetLanguageCode: "ja" }, true);
+  expect(notice).toMatchObject({ title: expect.stringContaining("日本語") });
+  expect(JSON.stringify(notice)).not.toContain("中文");
+});

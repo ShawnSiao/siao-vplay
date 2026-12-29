@@ -1,5 +1,6 @@
 import { isCapabilityUsable } from "../../lib/resourceAvailability";
 import { NavigationIcon } from "../../components/NavigationIcon";
+import { translationLanguageLabel, translationTrackLabel } from "../../config/translationLanguages";
 import { useEffect, useRef, type ReactNode } from "react";
 
 import { MenuPopover } from "../../components/MenuPopover";
@@ -26,6 +27,7 @@ type DesktopShellProps = {
   mediaTitle: string | null;
   currentSubtitleCount: number | null;
   currentTranslationCount: number | null;
+  currentTranslationLanguage?: string;
   canReviseSubtitles: boolean;
   canDeliverSubtitles: boolean;
   libraryCounts: {
@@ -69,6 +71,7 @@ export function DesktopShell({
   mediaTitle,
   currentSubtitleCount,
   currentTranslationCount,
+  currentTranslationLanguage,
   canReviseSubtitles,
   canDeliverSubtitles,
   libraryCounts,
@@ -230,7 +233,7 @@ export function DesktopShell({
                     role="menuitem"
                     onClick={onManageTranslation}
                   >
-                    <span>中文字幕</span>
+                    <span>{translationTrackLabel(currentTranslationLanguage ?? "zh-cn")}</span>
                     <small>{currentTranslationCount ?? "未生成"}</small>
                   </button>
                   <button
@@ -406,7 +409,7 @@ export function DesktopShell({
                 ? "字幕未准备"
                 : currentTranslationCount === null
                   ? "原文字幕已就绪"
-                  : "原文字幕与简体中文翻译已就绪"
+                  : `原文字幕与${translationLanguageLabel(currentTranslationLanguage ?? "zh-cn")}翻译已就绪`
               : "媒体库就绪"}
           </span>
           <span>本地优先 · 不上传视频</span>

@@ -19,6 +19,7 @@ import "./SubtitleTranscriptPanel.css";
 type SubtitleTranscriptPanelProps = {
   originalVersion: SubtitleVersion | null;
   translatedVersion: SubtitleVersion | null;
+  activeOriginalId?: string;
   positionMs: number;
   onPause: () => void;
   onSeekTo: (positionMs: number) => void;
@@ -32,6 +33,7 @@ type TranscriptCueButtonProps = {
   cue: TranscriptCue;
   current: boolean;
   originalLanguage?: string;
+  translationLanguage?: string;
   buttonRef?: Ref<HTMLButtonElement>;
   style?: CSSProperties;
   onActivate: () => void;
@@ -41,6 +43,7 @@ function TranscriptCueButton({
   cue,
   current,
   originalLanguage,
+  translationLanguage,
   buttonRef,
   style,
   onActivate,
@@ -60,7 +63,7 @@ function TranscriptCueButton({
       <span className="transcript-cue-copy">
         {cue.originalText ? <span lang={originalLanguage}>{cue.originalText}</span> : null}
         {cue.translatedText ? (
-          <strong lang="zh-CN">{cue.translatedText}</strong>
+          <strong lang={translationLanguage}>{cue.translatedText}</strong>
         ) : cue.originalText ? (
           <small>暂无译文</small>
         ) : null}
@@ -72,6 +75,7 @@ function TranscriptCueButton({
 export function SubtitleTranscriptPanel({
   originalVersion,
   translatedVersion,
+  activeOriginalId,
   positionMs,
   onPause,
   onSeekTo,
@@ -99,8 +103,10 @@ export function SubtitleTranscriptPanel({
   });
   const virtualized = visibleCues.length >= virtualizeAt;
   const currentVisibleIndex = useMemo(
-    () => visibleCues.findIndex((cue) => cue.key === currentCueKey),
-    [currentCueKey, visibleCues],
+    () => visibleCues.findIndex(cue => activeOriginalId
+      ? cue.originalSegmentId === activeOriginalId
+      : cue.key === currentCueKey),
+    [activeOriginalId, currentCueKey, visibleCues],
   );
   const virtualRange = useMemo(() => {
     if (!virtualized) return { start: 0, end: visibleCues.length };
@@ -240,13 +246,14 @@ export function SubtitleTranscriptPanel({
               const cueIndex = virtualized
                 ? virtualRange.start + renderedIndex
                 : renderedIndex;
-              const current = cue.key === currentCueKey;
+              const current = cueIndex === currentVisibleIndex;
               return (
                 <TranscriptCueButton
                   key={cue.key}
                   cue={cue}
                   current={current}
                   originalLanguage={originalVersion?.languageCode}
+                  translationLanguage={translatedVersion?.languageCode}
                   buttonRef={!virtualized && current ? currentRowRef : undefined}
                   style={virtualized ? {
                     position: "absolute",

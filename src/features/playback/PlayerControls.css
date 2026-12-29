@@ -50,6 +50,10 @@
   min-width: 88px;
 }
 
+.caption-select.multilingual {
+  max-width: 126px;
+}
+
 .playback-options > select:last-of-type {
   min-width: 58px;
 }

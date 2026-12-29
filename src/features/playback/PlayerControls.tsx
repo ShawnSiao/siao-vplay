@@ -9,6 +9,8 @@ import {
   type SeekStepSeconds,
 } from "./playbackPreferences";
 import { SubtitleAppearancePopover } from "./SubtitleAppearancePopover";
+import { SubtitleModeSelect } from "./SubtitleModeSelect";
+import type { TranslationSelector } from "./useTranslationTracks";
 import "./PlayerControls.css";
 
 type PlayerControlsProps = {
@@ -21,7 +23,7 @@ type PlayerControlsProps = {
   playbackRate: number;
   subtitleMode: SubtitleDisplayMode;
   originalSubtitleAvailable: boolean;
-  translationAvailable: boolean;
+  translationTracks: TranslationSelector;
   mediaTitle: string;
   previousEpisode: EpisodeReference | null;
   nextEpisode: EpisodeReference | null;
@@ -52,7 +54,7 @@ export function PlayerControls({
   playbackRate,
   subtitleMode,
   originalSubtitleAvailable,
-  translationAvailable,
+  translationTracks,
   mediaTitle,
   previousEpisode,
   nextEpisode,
@@ -163,24 +165,14 @@ export function PlayerControls({
         </div>
         <div className="now-playing" title={mediaTitle}>{mediaTitle}</div>
         <div className="playback-options">
-          <select
-            aria-label="字幕显示"
-            className="caption-select"
-            value={captionsVisible ? subtitleMode : "off"}
-            onChange={(event) => {
-              if (event.target.value === "off") {
-                onChangeCaptionsVisible(false);
-                return;
-              }
-              onChangeCaptionsVisible(true);
-              onChangeSubtitleMode(event.target.value as SubtitleDisplayMode);
-            }}
-          >
-            <option value="translation" disabled={!translationAvailable}>中文字幕</option>
-            <option value="original" disabled={!originalSubtitleAvailable}>原文字幕</option>
-            <option value="bilingual" disabled={!originalSubtitleAvailable || !translationAvailable}>双语字幕</option>
-            <option value="off">关闭字幕</option>
-          </select>
+          <SubtitleModeSelect
+            mode={subtitleMode}
+            visible={captionsVisible}
+            hasOriginal={originalSubtitleAvailable}
+            tracks={translationTracks}
+            onChangeMode={onChangeSubtitleMode}
+            onChangeVisibility={onChangeCaptionsVisible}
+          />
           <SubtitleAppearancePopover preferences={subtitleDisplayPreferences} onChange={onChangeSubtitleDisplayPreferences} />
           <label className="seek-step-field" title="设置快进和快退的跳转时长">
             <span>跳转</span>

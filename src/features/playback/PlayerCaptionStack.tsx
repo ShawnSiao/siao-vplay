@@ -12,6 +12,7 @@ import { CaptionQuickToolbar } from "./CaptionQuickToolbar";
 import { CaptionResizeHandles } from "./CaptionResizeHandles";
 import type { CaptionFrameUpdate } from "./captionFrameSizing";
 import { KaraokeCaptionLine } from "./KaraokeCaptionLine";
+import { translationLanguageLabel } from "../../config/translationLanguages";
 import "./PlayerCaptionStack.css";
 
 type PlayerCaptionStackProps = {
@@ -19,6 +20,7 @@ type PlayerCaptionStackProps = {
   original: SubtitleSegment | null;
   translation: SubtitleSegment | null;
   originalLanguage?: string;
+  translationLanguage: string | undefined;
   videoRef: RefObject<HTMLVideoElement | null>;
   stageRef: RefObject<HTMLDivElement | null>;
   playing: boolean;
@@ -44,6 +46,7 @@ export function PlayerCaptionStack({
   original,
   translation,
   originalLanguage,
+  translationLanguage,
   videoRef,
   stageRef,
   playing,
@@ -132,7 +135,7 @@ export function PlayerCaptionStack({
         <CaptionQuickToolbar
           mode={mode}
           size={preferences.textSize}
-          targetLabel={translation ? "简体中文" : "暂无译文"}
+          targetLabel={translationLanguage ? translationLanguageLabel(translationLanguage) : "暂无译文"}
           originalAvailable={Boolean(original)}
           translationAvailable={Boolean(translation)}
           transcriptOpen={transcriptOpen}
@@ -150,7 +153,7 @@ export function PlayerCaptionStack({
             enabled={preferences.enabled} highlightColor={preferences.highlightColor} language={originalLanguage} />
         ) : null}
         {(mode === "translation" || mode === "bilingual") && translation ? (
-          <p className="caption-line translation" lang="zh-CN">
+          <p className="caption-line translation" lang={translationLanguage}>
             {translation.text}
           </p>
         ) : null}

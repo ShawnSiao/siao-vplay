@@ -3,6 +3,7 @@ import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { PlayerScreen } from "../features/playback/PlayerScreen";
+import { useTranslationTracks } from "../features/playback/useTranslationTracks";
 import { UnderstandingResultView } from "../features/analysis/UnderstandingResultView";
 import { renderFeaturePreview } from "./playerFeaturePreview";
 import { DesktopShell } from "../features/shell/DesktopShell";
@@ -214,6 +215,12 @@ function UnderstandingResultPreview() {
 }
 
 export function PlayerHarness() {
+  const tracks = new URLSearchParams(window.location.search).has("multiTrack")
+    ? [{ ...translatedSubtitle, id: "ja", trackId: "ja", languageCode: "ja",
+        segments: translatedSubtitle.segments.map(segment => ({ ...segment, id: "ja-1", text: "記憶の仕組み" })) },
+      translatedSubtitle]
+    : [translatedSubtitle];
+  const translationTracks = useTranslationTracks(project.id, tracks);
   const episodeState = new URLSearchParams(window.location.search).get("episodeState");
   const pagedEpisodes = new URLSearchParams(window.location.search).has("episodePages");
   const countParam = new URLSearchParams(window.location.search).get("episodeCount");
@@ -279,6 +286,7 @@ export function PlayerHarness() {
       mediaTitle={project.title}
       currentSubtitleCount={null}
       currentTranslationCount={null}
+      currentTranslationLanguage={translationTracks.current?.languageCode}
       canReviseSubtitles={false}
       canDeliverSubtitles={false}
       libraryCounts={{
@@ -312,7 +320,7 @@ export function PlayerHarness() {
         project={project}
         preparation={preparation}
         currentSubtitle={originalSubtitle}
-        currentTranslation={translatedSubtitle}
+        translationTracks={translationTracks}
         drawerTab={drawerTab}
         contextMenu={contextMenu}
         episodeNavigation={{

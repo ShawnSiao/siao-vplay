@@ -43,6 +43,7 @@ type SubtitleImportDialogProps = {
   streams: SubtitleStream[];
   currentVersion: SubtitleVersion | null;
   translationVersions: SubtitleVersion[];
+  initialTargetLanguage?: string;
   onClose: () => void;
   onImported: (version: SubtitleVersion) => void;
   onTranscriptionTracked: (jobId: string) => void;
@@ -100,6 +101,7 @@ export function SubtitleImportDialog({
   streams,
   currentVersion,
   translationVersions,
+  initialTargetLanguage,
   onClose,
   onImported,
   onTranscriptionTracked,
@@ -116,9 +118,7 @@ export function SubtitleImportDialog({
   const [preview, setPreview] = useState<
     SubtitleImportPreview | EmbeddedSubtitlePreview | null
   >(null);
-  const [operation, setOperation] = useState<"inspect" | "import" | null>(
-    null,
-  );
+  const [operation, setOperation] = useState<"inspect" | "import" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const resolvedLanguage = useMemo(
     () => (language === "other" ? otherLanguage.trim() : language),
@@ -468,6 +468,7 @@ export function SubtitleImportDialog({
           projectId={projectId}
           sourceVersion={currentVersion}
           translationVersions={translationVersions}
+          initialTargetLanguage={initialTargetLanguage}
           onClose={onClose}
           onPrepareOriginal={() => setWorkflow("import")}
           onTaskCompleted={onTranslationTaskCompleted}

@@ -20,6 +20,7 @@ import { PlayerCaptionStack } from "./PlayerCaptionStack";
 import { PlayerErrorCard } from "./PlayerErrorCard";
 import type { EpisodeNavigationState } from "../library/useEpisodeNavigation";
 import { PlayerControls } from "./PlayerControls";
+import type { TranslationTracks } from "./useTranslationTracks";
 import { CaptionsOffNotice } from "./CaptionQuickToolbar";
 import { PlayerAuxiliaryDrawer } from "./PlayerAuxiliaryDrawer";
 import { useFullscreenControlVisibility } from "./useFullscreenControlVisibility";
@@ -33,7 +34,7 @@ type PlayerScreenProps = {
   project: Project;
   preparation: MediaPreparation;
   currentSubtitle: SubtitleVersion | null;
-  currentTranslation: SubtitleVersion | null;
+  translationTracks: TranslationTracks;
   drawerTab: ShellDrawerTab | null;
   contextMenu: ShellContextMenu | null;
   episodeNavigation: EpisodeNavigationState;
@@ -54,7 +55,7 @@ export function PlayerScreen({
   project,
   preparation,
   currentSubtitle,
-  currentTranslation,
+  translationTracks,
   drawerTab,
   contextMenu,
   episodeNavigation,
@@ -71,6 +72,7 @@ export function PlayerScreen({
   onNotice,
   onRetryPlayback,
 }: PlayerScreenProps) {
+  const currentTranslation = translationTracks.current;
   const stageRef = useRef<HTMLDivElement>(null);
   const transcriptButtonRef = useRef<HTMLButtonElement>(null);
   const [switchingEpisode, setSwitchingEpisode] = useState(false);
@@ -265,6 +267,7 @@ export function PlayerScreen({
                 original={activeOriginal}
                 translation={activeTranslation}
                 originalLanguage={currentSubtitle?.languageCode}
+                translationLanguage={currentTranslation?.languageCode}
                 videoRef={videoRef}
                 stageRef={stageRef}
                 playing={playing}
@@ -339,7 +342,7 @@ export function PlayerScreen({
             playbackRate={playbackRate}
             subtitleMode={effectiveSubtitleMode}
             originalSubtitleAvailable={Boolean(currentSubtitle)}
-            translationAvailable={Boolean(currentTranslation)}
+            translationTracks={translationTracks}
             mediaTitle={project.title}
             previousEpisode={episodeNavigation.neighbors.previous}
             nextEpisode={episodeNavigation.neighbors.next}
@@ -371,7 +374,7 @@ export function PlayerScreen({
           originalVersion={currentSubtitle}
           translatedVersion={currentTranslation}
           activeOriginal={activeOriginal}
-          activeTranslation={activeTranslation}
+          chineseVersion={translationTracks.chinese}
           episodeNavigation={episodeNavigation}
           episodePagination={episodePagination}
           switchingEpisode={switchingEpisode}

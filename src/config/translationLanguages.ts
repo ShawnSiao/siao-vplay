@@ -21,3 +21,7 @@ export function translationLanguageLabel(code: string): string {
 export function defaultTargetLanguage(sourceLanguageCode: string): string {
   return sourceLanguageCode.toLowerCase() === "zh-cn" ? "en" : "zh-cn";
 }
+
+export function translationTrackLabel(code: string) {
+  return code.toLowerCase() === "zh-cn" ? "中文字幕" : `${translationLanguageLabel(code)} 字幕`;
+}

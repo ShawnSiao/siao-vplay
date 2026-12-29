@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createSubtitleTimeIndex } from "./subtitleTimeIndex";
+import { createTranslationIndex } from "./translationIndex";
 
 import { playbackUrl } from "../../lib/desktop";
 import { createPlaybackCompletion } from "./playbackCompletion";
@@ -421,9 +422,13 @@ export function usePlaybackController({
   };
 
   const originalIndex = useMemo(() => createSubtitleTimeIndex(currentSubtitle?.segments ?? []), [currentSubtitle]);
-  const translationIndex = useMemo(() => createSubtitleTimeIndex(currentTranslation?.segments ?? []), [currentTranslation]);
+  const bilingual = subtitleMode === "bilingual";
+  const translationIndex = useMemo(
+    () => createTranslationIndex(currentSubtitle, currentTranslation, bilingual),
+    [currentSubtitle, currentTranslation, bilingual],
+  );
   const activeOriginal = originalIndex(positionMs);
-  const activeTranslation = translationIndex(positionMs);
+  const activeTranslation = translationIndex(positionMs, activeOriginal);
   const effectiveSubtitleMode: SubtitleDisplayMode =
     subtitleMode === "bilingual"
       ? currentSubtitle && currentTranslation

@@ -48,7 +48,7 @@ describe("SubtitleTranscriptPanel", () => {
     const props = {
       activeTab: "transcript" as const, projectId: "project", mediaTitle: "Video A",
       contextLabel: "", contextStatus: "", episodeSummary: "", originalVersion: source,
-      translatedVersion: null, activeOriginal: null, activeTranslation: null,
+      translatedVersion: null, activeOriginal: null, chineseVersion: null,
       episodeNavigation: { detail: null, episodes: [], neighbors: { previous: null, next: null }, loading: false, error: null },
       switchingEpisode: false, positionMs: 0, durationMs: 6000,
       onSelectTab: vi.fn(), onClose: vi.fn(), onSwitchEpisode: vi.fn(), onManageSubtitles: vi.fn(),
@@ -66,6 +66,17 @@ describe("SubtitleTranscriptPanel", () => {
     rerender(<PlayerAuxiliaryDrawer {...props} projectId="video-b" originalVersion={{ ...next, versionNumber: 2 }} />);
     expect(screen.queryByRole("button", { name: /original 2/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "当前及之前" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("highlights the player's active source rather than a different overlapping line", () => {
+    const source = version("original");
+    source.segments[0].endMs = 3_000;
+    const translation = { ...version("translation"), languageCode: "ja" };
+    render(<SubtitleTranscriptPanel originalVersion={source} translatedVersion={translation}
+      activeOriginalId={source.segments[0].id} positionMs={2_500} onPause={vi.fn()} onSeekTo={vi.fn()} />);
+    expect(screen.getByRole("button", { name: /original 0/ })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: /original 1/ })).not.toHaveAttribute("aria-current");
+    expect(screen.getByText("译文 0")).toHaveAttribute("lang", "ja");
   });
 
   it("highlights the current cue and pauses before seeking", () => {

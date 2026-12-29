@@ -3,8 +3,8 @@ import type { ExternalAgentResultUpdate } from "../../types";
 
 const completedNotices = {
   translation: {
-    title: "中文字幕已准备好",
-    message: "当前视频可以切换为中文或双语字幕。",
+    title: "译文字幕已准备好",
+    message: "可在「字幕显示」中切换。",
   },
   explanation: {
     title: "当前场景解释已准备好",
