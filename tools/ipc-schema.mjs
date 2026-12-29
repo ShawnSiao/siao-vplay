@@ -26,6 +26,17 @@ function normalizeNumericFormats(value) {
   for (const child of Object.values(value)) normalizeNumericFormats(child);
 }
 
+// Ajv's standalone ESM output still references the Unicode length helper via CommonJS.
+export function browserValidator(source) {
+  const helper = 'require("ajv/dist/runtime/ucs2length").default';
+  if (source.includes(helper)) {
+    source = 'import lengthModule from "ajv/dist/runtime/ucs2length.js";\n' +
+      source.replaceAll(helper, "lengthModule.default ?? lengthModule");
+  }
+  if (/\brequire\s*\(/.test(source)) throw new Error("Unsupported CommonJS dependency in browser validator");
+  return source;
+}
+
 export function prepareRuntimeSchema(schema) {
   const result = structuredClone(schema);
   delete result.examples;

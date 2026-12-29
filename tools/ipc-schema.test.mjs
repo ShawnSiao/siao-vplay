@@ -1,6 +1,20 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { prepareRuntimeSchema } from "./ipc-schema.mjs";
+import { browserValidator, prepareRuntimeSchema } from "./ipc-schema.mjs";
+
+test("rejects unresolved CommonJS helpers in generated browser modules", () => {
+  assert.throws(() => browserValidator('const f = require("unsupported")'), /CommonJS/);
+});
+
+test("generated ESM validators count Unicode code points at the subtitle length limit", async () => {
+  const { default: validate } = await import("../src/generated/explanation-evidence.validator.mjs");
+  const cue = { segmentId: "line", startMs: 0, endMs: 1, text: "🎬".repeat(20000) };
+  const evidence = { explanationId: "id", projectId: "project", taskId: "task", sourceVersionId: "v1",
+    playbackCutoffMs: 2, subtitles: [cue], frames: [] };
+  assert.equal(validate(evidence), true);
+  cue.text += "字";
+  assert.equal(validate(evidence), false);
+});
 
 test("normalizes Rust bytes only when their integer bounds remain within 0..255", () => {
   const field = { type: "integer", format: "uint8", minimum: 0, maximum: 255 };
