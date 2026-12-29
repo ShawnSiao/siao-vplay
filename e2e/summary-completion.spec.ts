@@ -1,5 +1,6 @@
 import { storageSettingsFixture } from "../src/test-fixtures/storage";
 import { expect, test } from "@playwright/test";
+import { summaryHeader } from "../src/features/summary/summaryVisibility";
 import { createSummaryFixtures } from "../src/test-fixtures/summary";
 import { summaryDispatchFixture } from "../src/test-fixtures/summaryDispatch";
 
@@ -42,7 +43,7 @@ test("completed summary read retries without dispatching again", async ({ page }
 
 test("invalid export receipt is disclosed without repeating export", async ({ page }) => {
   const { summary } = createSummaryFixtures(15_000, "e2e-original");
-  await page.addInitScript(({ summary, storage }) => {
+  await page.addInitScript(({ summary, storage, header }) => {
     const state = window as unknown as { exports: number; __TAURI_INTERNALS__: unknown };
     state.exports = 0;
     state.__TAURI_INTERNALS__ = { invoke: async (command: string) => {
@@ -50,14 +51,15 @@ test("invalid export receipt is disclosed without repeating export", async ({ pa
         case "get_codex_runtime_status": return { available: true, authenticated: true, supported: true, version: "codex-cli 0.100.0", minimumVersion: "0.100.0", authMode: "chatgpt", errorCode: null, errorMessage: null };
         case "get_ai_service_settings": return { schemaVersion: 1, revision: 0, providerCatalog: { schemaVersion: 1, providers: [] }, services: [], defaultServiceId: null };
         case "list_summary_tasks": case "list_analysis_prompt_templates": return [];
-        case "list_video_summaries": return [summary];
+        case "list_video_summaries": return [header];
+        case "get_video_summary": return summary;
         case "get_storage_settings": return { ...storage, defaultVideoReportExportDirectory: "W:/reports" };
         case "plugin:dialog|open": return "W:/reports";
         case "export_video_summary": state.exports++; return { directory: "W:/other" };
         default: throw new Error(`Unexpected fixture IPC: ${command}`);
       }
     } };
-  }, { summary, storage: storageSettingsFixture });
+  }, { summary, header: summaryHeader(summary), storage: storageSettingsFixture });
   await page.goto("/e2e/player.html?summary=confirm");
   await page.getByRole("button", { name: "保存 Markdown 报告" }).click();
   await expect(page.getByRole("alert")).toContainText("保存结果尚未确认");

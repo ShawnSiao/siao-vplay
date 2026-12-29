@@ -1,0 +1,56 @@
+{
+  "$defs": {
+    "AnalysisScope": {
+      "enum": [
+        "current_progress",
+        "full_video"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "materialManifestSha256": {
+      "type": "string"
+    },
+    "playbackCutoffMs": {
+      "format": "int64",
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "projectId": {
+      "type": "string"
+    },
+    "scope": {
+      "$ref": "#/$defs/AnalysisScope"
+    },
+    "subtitleVersionId": {
+      "type": "string"
+    },
+    "taskId": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "taskId",
+    "projectId",
+    "scope",
+    "playbackCutoffMs",
+    "subtitleVersionId",
+    "materialManifestSha256",
+    "title"
+  ],
+  "title": "VideoSummaryHeader",
+  "type": "object"
+}

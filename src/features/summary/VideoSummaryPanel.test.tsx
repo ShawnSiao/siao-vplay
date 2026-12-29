@@ -46,6 +46,7 @@ vi.mock("../analysis/gateway", () => ({
   deleteAnalysisPromptTemplate: vi.fn(),
 }));
 
+import { summaryHeader } from "./summaryVisibility";
 import { VideoSummaryPanel } from "./VideoSummaryPanel";
 import { getCodexRuntimeStatus } from "../../lib/desktop";
 
@@ -132,7 +133,7 @@ describe("VideoSummaryPanel", () => {
 
   it("hides previous history while the next video's records are still pending", async () => {
     const { summary } = createSummaryFixtures();
-    gateway.listVideoSummaries.mockResolvedValueOnce([summary]).mockResolvedValue([]);
+    gateway.listVideoSummaries.mockResolvedValueOnce([summaryHeader(summary)]).mockResolvedValue([]);
     let finishNext!: (tasks: []) => void;
     gateway.listSummaryTasks.mockResolvedValueOnce([]).mockReturnValueOnce(new Promise(resolve => { finishNext = resolve; }));
     const props = { playbackCutoffMs: 1000, durationMs: 5000, sourceVersion: { id: "subtitle-1" } as SubtitleVersion,
@@ -156,9 +157,11 @@ describe("VideoSummaryPanel", () => {
     const other = { ...past, id: "other", subtitleVersionId: "old", result: { ...past.result, title: "旧版标题" } };
     const { summary: earlier } = createSummaryFixtures(10_000);
     const older = { ...earlier, id: "older", result: { ...earlier.result, title: "更早" } };
-    gateway.listVideoSummaries.mockResolvedValue([summary, other, past, older]);
+    gateway.listVideoSummaries.mockResolvedValue([summary, other, past, older].map(summaryHeader));
+    gateway.getVideoSummary.mockResolvedValue(past);
     const { rerender } = render(<VideoSummaryPanel {...historyProps} />);
     expect(await screen.findByRole("heading", { name: past.result.title })).toBeInTheDocument();
+    expect(gateway.getVideoSummary).toHaveBeenCalledExactlyOnceWith(past.id);
     expect(screen.queryByText(summary.result.title)).not.toBeInTheDocument();
     expect(screen.queryByText(summary.result.overview)).not.toBeInTheDocument();
     expect(screen.queryByText(other.result.title)).not.toBeInTheDocument();
@@ -174,36 +177,40 @@ describe("VideoSummaryPanel", () => {
 
   it("does not treat a version confirmation as spoiler consent after rewinding", async () => {
     const { summary } = createSummaryFixtures(15_000, "old");
-    gateway.listVideoSummaries.mockResolvedValue([summary]);
+    gateway.listVideoSummaries.mockResolvedValue([summaryHeader(summary)]);
+    gateway.getVideoSummary.mockResolvedValue(summary);
     const { rerender } = render(<VideoSummaryPanel {...historyProps} />);
     const history = await screen.findByLabelText("视频总结历史结果");
     fireEvent.change(history, { target: { value: summary.id } });
     expect(screen.getByRole("option", { name: "截至 00:15 · 其他字幕版本" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认查看总结" }));
-    expect(screen.getByRole("heading", { name: summary.result.title })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: summary.result.title })).toBeInTheDocument();
     rerender(<VideoSummaryPanel {...historyProps} playbackCutoffMs={14_999} />);
     expect(screen.queryByText(summary.result.title)).not.toBeInTheDocument();
     expect(screen.queryByText(summary.result.overview)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /保存.*Markdown/ })).not.toBeInTheDocument();
     expect(screen.getByRole("option", { name: /可能含后续内容/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认查看总结" }));
-    expect(screen.getByRole("heading", { name: summary.result.title })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: summary.result.title })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /保存.*Markdown/ })).toBeInTheDocument();
   });
 
   it("requires explicit viewing for a full-video history and scopes that grant to one result", async () => {
     const { summary } = createSummaryFixtures();
-    const full = { ...summary, scope: "full_video", playbackCutoffMs: null };
-    gateway.listVideoSummaries.mockResolvedValue([full, { ...full, id: "another" }]);
+    const full = { ...summary, scope: "full_video" as const, playbackCutoffMs: null };
+    gateway.listVideoSummaries.mockResolvedValue([summaryHeader(full), { ...summaryHeader(full), id: "another" }]);
+    gateway.getVideoSummary.mockResolvedValue(full);
     render(<VideoSummaryPanel {...historyProps} />);
     const select = await screen.findByLabelText("视频总结历史结果");
     expect(select).toHaveValue("new");
     fireEvent.change(select, { target: { value: full.id } });
+    expect(gateway.getVideoSummary).not.toHaveBeenCalled();
     expect(screen.queryByText(summary.result.title)).not.toBeInTheDocument();
     expect(screen.queryByText(summary.result.overview)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认查看总结" }));
-    expect(screen.getByRole("heading", { name: summary.result.title })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: summary.result.title })).toBeInTheDocument();
     fireEvent.change(select, { target: { value: "another" } });
+    expect(gateway.getVideoSummary).toHaveBeenCalledExactlyOnceWith(full.id);
     expect(screen.queryByText(summary.result.title)).not.toBeInTheDocument();
     expect(gateway.prepareSummaryTask).not.toHaveBeenCalled();
     expect(gateway.startSummaryTask).not.toHaveBeenCalled();
@@ -238,13 +245,30 @@ describe("VideoSummaryPanel", () => {
     expect(gateway.prepareSummaryTask).toHaveBeenCalledWith(expect.objectContaining({ ...full, spoilerConfirmed: true }));
   });
 
+  it("loads one detail out of twenty and keeps the history usable after a bad result", async () => {
+    const { summary } = createSummaryFixtures(10_000);
+    const headers = Array.from({ length: 20 }, (_, index) => ({ ...summaryHeader(summary), id: String(index) }));
+    gateway.listVideoSummaries.mockResolvedValue(headers);
+    gateway.getVideoSummary.mockResolvedValueOnce({ ...summary, id: "0", subtitleVersionId: "wrong" })
+      .mockResolvedValueOnce({ ...summary, id: "19" });
+    render(<VideoSummaryPanel {...historyProps} />);
+    const select = await screen.findByLabelText("视频总结历史结果");
+    expect(await screen.findByRole("alert")).toHaveTextContent("总结结果与当前任务或发送范围不匹配");
+    expect(gateway.getVideoSummary).toHaveBeenCalledExactlyOnceWith("0");
+    expect(screen.queryByText(summary.result.overview)).not.toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "19" } });
+    expect(await screen.findByRole("heading", { name: summary.result.title })).toBeInTheDocument();
+    expect(gateway.getVideoSummary).toHaveBeenCalledTimes(2);
+    expect(gateway.getVideoSummary).toHaveBeenLastCalledWith("19");
+  });
+
   it("checks the playback point when pending history actually arrives", async () => {
     const { summary } = createSummaryFixtures();
-    let resolveHistory!: (items: typeof summary[]) => void;
+    let resolveHistory!: (items: ReturnType<typeof summaryHeader>[]) => void;
     gateway.listVideoSummaries.mockReturnValueOnce(new Promise(resolve => { resolveHistory = resolve; }));
     const { rerender } = render(<VideoSummaryPanel {...historyProps} playbackCutoffMs={1_600_000} />);
     rerender(<VideoSummaryPanel {...historyProps} />);
-    await act(async () => resolveHistory([summary]));
+    await act(async () => resolveHistory([summaryHeader(summary)]));
     expect(screen.getByLabelText("视频总结历史结果")).toHaveValue("new");
     expect(screen.queryByText(summary.result.title)).not.toBeInTheDocument();
     expect(gateway.listVideoSummaries).toHaveBeenCalledTimes(1);
@@ -320,7 +344,8 @@ it.each(["cancelled", "running"] as const)("preserves %s cancellation acknowledg
 it("shows uncertain export status without success or automatic repeat export", async () => {
   const { task, summary } = createSummaryFixtures();
   gateway.listSummaryTasks.mockResolvedValue([{ ...task, status: "completed", outputSummaryId: summary.id }]);
-  gateway.listVideoSummaries.mockResolvedValue([summary]);
+  gateway.listVideoSummaries.mockResolvedValue([summaryHeader(summary)]);
+  gateway.getVideoSummary.mockResolvedValue(summary);
   gateway.chooseSummaryExportDirectory.mockResolvedValue("W:/reports");
   gateway.exportVideoSummary.mockReset().mockRejectedValue(new Error("报告导出已返回，但保存结果尚未确认。请先检查所选目录，避免重复导出。"));
   render(<VideoSummaryPanel projectId="project-1" playbackCutoffMs={1_600_000} durationMs={5_200_000}

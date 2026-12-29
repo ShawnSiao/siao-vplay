@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, vi, type Mock } from "vitest";
 import App from "./App";
 import * as activity from "./features/summary/activityGateway";
+import { summaryHeader } from "./features/summary/summaryVisibility";
 import * as summaryGateway from "./features/summary/gateway";
 import { createSummaryFixtures } from "./test-fixtures/summary";
 import type { MediaPreparation, Project, SubtitleVersion } from "./types";
@@ -16,7 +17,8 @@ export async function verifySummaryWhileWatchingOtherVideo(
   const fixtures = createSummaryFixtures();
   fixtures.summary.projectId = project.id;
   fixtures.summary.result.title = "A 的私有总结正文";
-  const history = vi.spyOn(summaryGateway, "listVideoSummaries").mockResolvedValue(outcome === "completed" ? [fixtures.summary] : []);
+  const history = vi.spyOn(summaryGateway, "listVideoSummaries").mockResolvedValue(outcome === "completed" ? [summaryHeader(fixtures.summary)] : []);
+  const detail = vi.spyOn(summaryGateway, "getVideoSummary").mockResolvedValue(fixtures.summary);
   const tasks = vi.spyOn(summaryGateway, "listSummaryTasks").mockResolvedValue(outcome === "failed" ? [{ ...fixtures.task, projectId: project.id, status: "failed", errorMessage: "A 的总结失败原因" }] : []);
   mocks.listSubtitleVersions.mockImplementation(async (id: string) => id === project.id ? [subtitle] : []);
   const read = vi.spyOn(activity, "listSummaryActivity").mockImplementation(async () => ({
@@ -64,5 +66,5 @@ export async function verifySummaryWhileWatchingOtherVideo(
       expect(await screen.findByRole("heading", { name: "A 的私有总结正文" })).toBeInTheDocument();
     } else expect(await screen.findByText("A 的总结失败原因")).toBeInTheDocument();
     expect(history).toHaveBeenCalledWith(project.id);
-  } finally { read.mockRestore(); history.mockRestore(); tasks.mockRestore(); }
+  } finally { read.mockRestore(); history.mockRestore(); detail.mockRestore(); tasks.mockRestore(); }
 }

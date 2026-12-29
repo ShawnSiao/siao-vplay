@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
+import { summaryHeader } from "../src/features/summary/summaryVisibility";
 import { createSummaryFixtures } from "../src/test-fixtures/summary";
 
 test("history retry restores saved summary without starting work or redetecting Codex", async ({ page }) => {
   const { summary } = createSummaryFixtures(100_000, "e2e-original");
-  await page.addInitScript(summary => {
+  await page.addInitScript(({summary, header}) => {
     const state = window as unknown as { __TAURI_INTERNALS__: unknown; historyReads: number; codexReads: number; sends: number };
     state.historyReads = 0; state.codexReads = 0; state.sends = 0;
     state.__TAURI_INTERNALS__ = { invoke: async (command: string) => {
@@ -16,12 +17,13 @@ test("history retry restores saved summary without starting work or redetecting 
         if (++state.historyReads === 1) throw new Error("总结记录暂时不可读");
         return [];
       }
-      if (command === "list_video_summaries") return [summary];
+      if (command === "list_video_summaries") return [header];
+      if (command === "get_video_summary") return summary;
       if (command === "list_analysis_prompt_templates") return [];
       if (["prepare_summary_task", "start_summary_task", "resume_summary_task"].includes(command)) state.sends++;
       throw new Error(`Unexpected fixture IPC: ${command}`);
     } };
-  }, summary);
+  }, {summary, header: summaryHeader(summary)});
   await page.setViewportSize({ width: 960, height: 720 });
   await page.goto("/e2e/player.html?summary=confirm");
   await expect(page.getByText("总结记录暂时不可读", { exact: true })).toBeVisible();

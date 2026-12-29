@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { commandError } from "../../lib/commandError";
 import { listSummaryTasks, listVideoSummaries } from "./gateway";
-import type { SummaryTask, VideoSummary } from "./types";
+import type { SummaryTask, VideoSummaryHeader } from "./types";
 
-type Loaded = (tasks: SummaryTask[], summaries: VideoSummary[]) => void;
+type Loaded = (tasks: SummaryTask[], summaries: VideoSummaryHeader[]) => void;
 type ReadState = { projectId: string; attempt: number; error: string | null };
 
 export function useSummaryHistory(projectId: string, onLoaded: Loaded) {

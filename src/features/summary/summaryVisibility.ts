@@ -1,12 +1,17 @@
 import { formatDuration } from "../../lib/format";
-import type { VideoSummary } from "./types";
+import type { VideoSummary, VideoSummaryHeader } from "./types";
 
-export function withinProgress(summary: VideoSummary, playbackMs: number) {
+export function summaryHeader(summary: VideoSummary): VideoSummaryHeader {
+  const { id, taskId, projectId, scope, subtitleVersionId, playbackCutoffMs, materialManifestSha256 } = summary;
+  return { id, taskId, projectId, scope, subtitleVersionId, playbackCutoffMs, materialManifestSha256, title: summary.result.title };
+}
+
+export function withinProgress(summary: VideoSummaryHeader, playbackMs: number) {
   return summary.scope === "current_progress" && summary.playbackCutoffMs !== null && summary.playbackCutoffMs <= playbackMs;
 }
 
 export function restrictedSummaryLabel(
-  summary: VideoSummary,
+  summary: VideoSummaryHeader,
   sourceId: string | undefined,
   playbackMs: number,
 ): string | null {

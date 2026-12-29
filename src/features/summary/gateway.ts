@@ -11,6 +11,7 @@ import type {
   SummaryExport,
   SummaryTask,
   VideoSummary,
+  VideoSummaryHeader,
 } from "./types";
 
 export async function prepareSummaryTask(input: PrepareSummaryTaskInput): Promise<SummaryTask> {
@@ -34,14 +35,14 @@ export async function getSummaryTask(taskId: string): Promise<SummaryTask> {
 }
 
 export async function listSummaryTasks(projectId: string): Promise<SummaryTask[]> {
-  return parseSummaryTasks(await invoke<unknown>("list_summary_tasks", { input: { projectId } }), projectId);
+  return parseSummaryTasks(await invoke<unknown>("list_summary_tasks", { input: { projectId, latestRestorableOnly: true } }), projectId);
 }
 
 export async function getVideoSummary(summaryId: string): Promise<VideoSummary> {
   return parseVideoSummary(await invoke<unknown>("get_video_summary", { input: { summaryId } }), { summaryId });
 }
 
-export async function listVideoSummaries(projectId: string): Promise<VideoSummary[]> {
+export async function listVideoSummaries(projectId: string): Promise<VideoSummaryHeader[]> {
   return parseVideoSummaries(await invoke<unknown>("list_video_summaries", { input: { projectId } }), projectId);
 }
 

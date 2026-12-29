@@ -12,6 +12,7 @@ import type { SummaryTask } from "../../generated/summary-task";
 export type { SummaryTask, SummaryChunk } from "../../generated/summary-task";
 export type SummaryTaskStatus = SummaryTask["status"];
 
+export type { VideoSummaryHeader } from "../../generated/video-summary-header";
 export type { EvidenceKind, SummaryEvidence, SummaryCitation, SummarySection, SummaryResult, VideoSummary } from "../../generated/video-summary";
 
 export type { SummaryExport } from "../../generated/summary-export";

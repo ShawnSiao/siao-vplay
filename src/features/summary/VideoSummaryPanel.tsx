@@ -2,7 +2,7 @@ import { useCodexDetection } from "../ai-tasks/useCodexDetection";
 import { CodexDetectionNotice } from "../ai-tasks/CodexDetectionNotice";
 import { useCallback, useState } from "react";
 import { useSummaryHistory } from "./useSummaryHistory";
-import { restrictedSummaryLabel, withinProgress } from "./summaryVisibility";
+import { restrictedSummaryLabel, summaryHeader, withinProgress } from "./summaryVisibility";
 
 import { commandError, getCodexRuntimeStatus } from "../../lib/desktop";
 import type { SubtitleVersion } from "../../types";
@@ -32,6 +32,7 @@ import type {
   SummaryScope,
   SummaryTask,
   VideoSummary,
+  VideoSummaryHeader,
 } from "./types";
 
 type VideoSummaryPanelProps = {
@@ -77,13 +78,13 @@ export function VideoSummaryPanel({
   });
   const [spoilerConfirmed, setSpoilerConfirmed] = useState(false);
   const [task, setTask] = useState<SummaryTask | null>(null);
-  const [selection, setSelection] = useState<{ item: VideoSummary; approval?: { sourceId: string; spoilers: boolean } } | null>(null);
-  const summary = selection?.item;
-  const restriction = (item: VideoSummary) => restrictedSummaryLabel(item, sourceVersion?.id, playbackCutoffMs);
+  const [selection, setSelection] = useState<{ item: VideoSummaryHeader; detail?: VideoSummary; approval?: { sourceId: string; spoilers: boolean } } | null>(null);
+  const summary = selection?.detail;
+  const restriction = (item: VideoSummaryHeader) => restrictedSummaryLabel(item, sourceVersion?.id, playbackCutoffMs);
   const approved = selection?.approval && selection.approval.sourceId === sourceVersion?.id &&
     (selection.approval.spoilers || withinProgress(selection.item, playbackCutoffMs));
-  const warning = summary && !approved ? restriction(summary) : null;
-  const [history, setHistory] = useState<VideoSummary[]>([]);
+  const warning = selection && !approved ? restriction(selection.item) : null;
+  const [history, setHistory] = useState<VideoSummaryHeader[]>([]);
   const [operation, setOperation] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
@@ -109,11 +110,20 @@ export function VideoSummaryPanel({
     return next;
   }), onError: showError });
 
-  const completion = useSummaryCompletion({ projectId, task, read: getVideoSummary, onResult: (value) => {
-    const confirmedFull = scope === "full_video" && spoilerConfirmed && value.scope === "full_video";
-    setSelection({ item: value, approval: confirmedFull ? { sourceId: value.subtitleVersionId, spoilers: true } : undefined });
-    setHistory((current) => [value, ...current.filter((item) => item.id !== value.id)]);
-  } });
+  const completion = useSummaryCompletion({
+    projectId, task: selection ? null : task, read: getVideoSummary,
+    header: !warning && !summary ? selection?.item : undefined,
+    onResult: (value) => {
+      if (selection) {
+        setSelection({ ...selection, detail: value });
+        return;
+      }
+      const confirmedFull = scope === "full_video" && spoilerConfirmed && value.scope === "full_video";
+      const item = summaryHeader(value);
+      setSelection({ item, detail: value, approval: confirmedFull ? { sourceId: item.subtitleVersionId, spoilers: true } : undefined });
+      setHistory((current) => [item, ...current.filter((entry) => entry.id !== item.id)]);
+    },
+  });
 
   const start = async () => {
     setOperation("start");
@@ -229,7 +239,7 @@ export function VideoSummaryPanel({
           <span>历史结果</span>
           <select
             aria-label="视频总结历史结果"
-            value={summary?.id ?? "new"}
+            value={selection?.item.id ?? "new"}
             disabled={operation !== null || confirmation !== null}
             onChange={(event) => {
               const selected = history.find((item) => item.id === event.currentTarget.value) ?? null;
@@ -238,7 +248,7 @@ export function VideoSummaryPanel({
             }}
           >
             <option value="new">新建总结</option>
-            {history.map((item) => <option key={item.id} value={item.id}>{restriction(item) ?? item.result.title}</option>)}
+            {history.map((item) => <option key={item.id} value={item.id}>{restriction(item) ?? item.title}</option>)}
           </select>
         </label>
       ) : null}
@@ -248,18 +258,20 @@ export function VideoSummaryPanel({
       </div> : null}
       {error ? <div className="understanding-error" role="alert">{error}</div> : null}
       {confirmation ? <SummaryDispatchConfirm preview={confirmation.preview} busy={operation !== null}
-        onConfirm={() => void confirmDispatch()} onBack={() => setConfirmation(null)} /> : summary && warning ? (
+        onConfirm={() => void confirmDispatch()} onBack={() => setConfirmation(null)} /> : selection && warning ? (
         <section className="summary-setup">
           <header className="summary-intro"><h2>查看历史总结</h2><p>{warning}</p></header>
           <div className="summary-task-actions">
             <button type="button" className="button quiet" onClick={newSummary}>新建总结</button>
             <button type="button" className="button primary" onClick={() => setSelection({
-              item: summary, approval: { sourceId: sourceVersion.id, spoilers: !withinProgress(summary, playbackCutoffMs) },
+              ...selection, approval: { sourceId: sourceVersion.id, spoilers: !withinProgress(selection.item, playbackCutoffMs) },
             })}>确认查看总结</button>
           </div>
         </section>
       ) : summary ? (
         <SummaryResultView summary={summary} exporting={operation === "export"} exportNotice={exportNotice} onExport={() => void exportReport()} onNewSummary={newSummary} onJump={onJump} onPausePlayback={onPausePlayback} />
+      ) : selection ? (
+        completion.error ? null : <div className="understanding-loading" role="status"><span className="spinner" />正在读取总结正文</div>
       ) : task ? (
         <SummaryProgress task={task} busy={operation !== null} onCancel={() => void cancel()} onResume={() => void resume()} onOpenMaterials={() => void openSummaryMaterials(task.id).catch(showError)} />
       ) : (

@@ -201,14 +201,28 @@ impl<'a> SummaryResultRepository<'a> {
         })
     }
 
-    pub(crate) fn list_summaries(&self, project_id: &str) -> Result<Vec<VideoSummary>, StoreError> {
+    pub(crate) fn list_summaries(&self, project_id: &str) -> Result<Vec<super::VideoSummaryHeader>, StoreError> {
         let connection = self.store.connect()?;
         let mut statement = connection.prepare(
-            "SELECT id FROM video_summaries WHERE project_id = ?1 ORDER BY created_at_ms DESC",
+            "SELECT id, task_id, project_id, scope, playback_cutoff_ms, subtitle_version_id,
+                    material_manifest_sha256, CASE WHEN json_valid(structured_result_json)
+                    THEN json_extract(structured_result_json, '$.title') END
+             FROM video_summaries WHERE project_id = ?1 ORDER BY created_at_ms DESC, rowid DESC",
         )?;
-        let ids = statement
-            .query_map(params![project_id], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        ids.iter().map(|id| self.get_summary(id)).collect()
+        let mut rows = statement.query([project_id])?;
+        let mut headers = Vec::new();
+        while let Some(row) = rows.next()? {
+            headers.push(super::VideoSummaryHeader {
+                id: row.get(0)?,
+                task_id: row.get(1)?,
+                project_id: row.get(2)?,
+                scope: AnalysisScope::from_database(&row.get::<_, String>(3)?)?,
+                playback_cutoff_ms: row.get(4)?,
+                subtitle_version_id: row.get(5)?,
+                material_manifest_sha256: row.get(6)?,
+                title: row.get(7).unwrap_or_else(|_| "无法读取标题".to_owned()),
+            });
+        }
+        Ok(headers)
     }
 }

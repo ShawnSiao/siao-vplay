@@ -137,6 +137,7 @@ fn committed_schemas_match_rust() {
     check_schema("learning-task", &serialized_schema::<crate::learning::LearningTask>());
     check_schema("learning-application", &serialized_schema::<crate::learning::LearningApplication>());
     check_schema("dictionary-entry", &serialized_schema::<crate::learning::DictionaryEntry>());
+    check_schema("video-summary-header", &serialized_schema::<crate::summary::VideoSummaryHeader>());
     check_schema("video-summary", &serialized_schema::<crate::summary::VideoSummary>());
     check_schema("summary-task", &serialized_schema::<crate::summary::SummaryTask>());
     use crate::ai::types::{AiExecutionKind, AiExecutionPreview};

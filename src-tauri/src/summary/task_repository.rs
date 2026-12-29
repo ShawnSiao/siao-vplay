@@ -187,15 +187,17 @@ impl<'a> SummaryTaskRepository<'a> {
         })
     }
 
-    pub(crate) fn list(&self, project_id: &str) -> Result<Vec<SummaryTask>, StoreError> {
+    pub(crate) fn list(&self, project_id: &str, latest_restorable_only: bool) -> Result<Vec<SummaryTask>, StoreError> {
         let connection = self.store.connect()?;
-        let mut statement = connection.prepare(
-            "SELECT id FROM summary_tasks WHERE project_id = ?1 ORDER BY created_at_ms DESC",
-        )?;
-        let ids = statement
-            .query_map(params![project_id], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        ids.iter().map(|id| self.get(id)).collect()
+        let mut statement = connection.prepare(if latest_restorable_only {
+            "SELECT id FROM summary_tasks WHERE project_id = ?1 AND status IN
+             ('prepared','awaiting_external_result','queued','running','paused','validating','interrupted','failed')
+             ORDER BY created_at_ms DESC, rowid DESC LIMIT 1"
+        } else {
+            "SELECT id FROM summary_tasks WHERE project_id = ?1 ORDER BY created_at_ms DESC"
+        })?;
+        let ids = statement.query_map([project_id], |row| row.get::<_, String>(0))?;
+        ids.map(|id| self.get(&id?)).collect()
     }
 
     pub(crate) fn set_task_state(

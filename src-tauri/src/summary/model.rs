@@ -230,6 +230,8 @@ pub struct SummaryTaskIdInput {
 #[serde(rename_all = "camelCase")]
 pub struct ListSummaryTasksInput {
     pub project_id: String,
+    #[serde(default)]
+    pub latest_restorable_only: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -306,6 +308,21 @@ pub struct SummaryTask {
     pub updated_at_ms: i64,
     pub chunks: Vec<SummaryChunk>,
     pub materials_directory: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct VideoSummaryHeader {
+    pub id: String,
+    pub task_id: String,
+    pub project_id: String,
+    pub scope: AnalysisScope,
+    #[cfg_attr(test, schemars(range(min = 0, max = 9007199254740991_i64)))]
+    pub playback_cutoff_ms: Option<i64>,
+    pub subtitle_version_id: String,
+    pub material_manifest_sha256: String,
+    pub title: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

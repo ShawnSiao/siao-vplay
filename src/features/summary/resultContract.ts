@@ -1,5 +1,6 @@
 import validate from "../../generated/video-summary.validator.mjs";
-import type { VideoSummary } from "./types";
+import validateHeader from "../../generated/video-summary-header.validator.mjs";
+import type { VideoSummary, VideoSummaryHeader } from "./types";
 export function parseVideoSummary(value: unknown, expected: { summaryId?: string; projectId?: string } = {}): VideoSummary {
   if (!validate(value) || !value.id.trim() || !value.projectId.trim() || !value.taskId.trim() || !value.subtitleVersionId.trim() ||
     (expected.summaryId !== undefined && value.id !== expected.summaryId) ||
@@ -13,9 +14,15 @@ export function parseVideoSummary(value: unknown, expected: { summaryId?: string
   if (citations.some(citation => citation.endMs < citation.startMs)) throw new Error("总结证据的时间范围无效。");
   return value;
 }
-export function parseVideoSummaries(value: unknown, projectId: string): VideoSummary[] {
+export function parseVideoSummaries(value: unknown, projectId: string): VideoSummaryHeader[] {
   if (!Array.isArray(value)) throw new Error("总结历史列表格式无效。");
-  const summaries = value.map(summary => parseVideoSummary(summary, { projectId }));
+  const summaries = value.map((item): VideoSummaryHeader => {
+    if (!validateHeader(item) || item.projectId !== projectId || !item.id.trim() ||
+      !item.taskId.trim() || !item.subtitleVersionId.trim() || !item.materialManifestSha256.trim()) {
+      throw new Error("总结历史记录无效或与当前项目不匹配。");
+    }
+    return item;
+  });
   if (new Set(summaries.map(summary => summary.id)).size !== summaries.length) throw new Error("总结历史列表包含重复结果。");
   return summaries;
 }

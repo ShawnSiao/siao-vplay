@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { createSummaryFixtures } from "../../test-fixtures/summary";
+import { summaryHeader } from "./summaryVisibility";
 import { getVideoSummary, listVideoSummaries } from "./gateway";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -13,7 +14,11 @@ it.each([{ id: "wrong" }, { protocolVersion: "unknown" }, { result: null },
   await expect(getVideoSummary(summary.id)).rejects.toThrow();
 });
 it("rejects another project's history and duplicate results", async () => {
-  for (const value of [null, [summary, summary], [{ ...summary, projectId: "other" }]]) {
+  const header = summaryHeader(summary);
+  invoke.mockResolvedValue([header]);
+  await expect(listVideoSummaries(summary.projectId)).resolves.toEqual([header]);
+  for (const value of [null, [header, header], [{ ...header, projectId: "other" }],
+    [{ ...header, playbackCutoffMs: -10 }], [{ ...header, scope: "invalid" }]]) {
     invoke.mockResolvedValue(value);
     await expect(listVideoSummaries(summary.projectId)).rejects.toThrow();
   }

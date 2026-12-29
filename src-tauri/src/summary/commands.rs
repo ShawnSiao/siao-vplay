@@ -141,7 +141,7 @@ pub async fn list_summary_tasks(
     input: ListSummaryTasksInput,
 ) -> Result<Vec<SummaryTask>, SummaryCommandError> {
     let store = store.inner().clone();
-    run_blocking(move || SummaryTaskRepository::new(&store).list(&input.project_id)).await
+    run_blocking(move || SummaryTaskRepository::new(&store).list(&input.project_id, input.latest_restorable_only)).await
 }
 
 #[tauri::command]
@@ -157,7 +157,7 @@ pub async fn get_video_summary(
 pub async fn list_video_summaries(
     store: State<'_, ProjectStore>,
     input: ListVideoSummariesInput,
-) -> Result<Vec<VideoSummary>, SummaryCommandError> {
+) -> Result<Vec<super::VideoSummaryHeader>, SummaryCommandError> {
     let store = store.inner().clone();
     run_blocking(move || SummaryResultRepository::new(&store).list_summaries(&input.project_id))
         .await

@@ -39,7 +39,7 @@ pub use model::{
     ExportVideoSummaryInput, ListAnalysisPromptTemplatesInput, ListSummaryTasksInput,
     ListVideoSummariesInput, PrepareSummaryTaskInput, PromptSelection, PromptSnapshot,
     SaveAnalysisPromptTemplateInput, SummaryExport, SummaryTask, SummaryTaskIdInput, VideoSummary,
-    VideoSummaryIdInput,
+    VideoSummaryHeader, VideoSummaryIdInput,
 };
 
 pub(crate) use migration::migrate;
