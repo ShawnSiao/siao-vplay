@@ -1073,12 +1073,12 @@ export default function App() {
           {deleteCandidate.mediaSource.originUrl ? (
             <p>
               「{deleteCandidate.title}
-              」会从项目库移除，本机保存的受控媒体副本也会删除；远程来源不会被修改。
+              」会从项目库移除，本机保存的视频副本、播放记录、字幕版本、学习卡片和总结会一并删除。远程来源不会被修改。
             </p>
           ) : (
             <p>
               「{deleteCandidate.title}
-              」会从项目库移除。播放位置和项目记录会被删除，原视频文件不会被修改或删除。
+              」的播放记录、字幕版本、学习卡片和总结会一并删除。原视频文件不会被修改或删除。
             </p>
           )}
           <div className="source-file-note">
