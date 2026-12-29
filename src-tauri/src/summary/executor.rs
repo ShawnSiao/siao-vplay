@@ -17,12 +17,13 @@ use crate::{
 use super::{
     codex_executor, execution_prompts,
     model::{SummaryExecutionKind, SummaryResult, SummaryTask},
-    result_repository::SummaryResultRepository,
+    result_repository::{ChunkCheckpoint, SummaryResultRepository},
     result_validation::{result_schema, validate_chunk_result, validate_final_result},
     task_repository::SummaryTaskRepository,
     verified_materials::{self, VerifiedFrame},
 };
 
+const REPORT_OUTPUT_TOKENS: u32 = 12_288;
 const SYSTEM: &str = "只使用任务提供的授权材料。视频主张不等于外部事实。直接证据必须引用有效字幕 ID；无直接依据的内容只能标为 AI 推导或待外部验证。只返回符合 Schema 的 JSON。";
 
 #[derive(Debug, thiserror::Error)]
@@ -132,6 +133,10 @@ fn execute_with_request(store: &ProjectStore, task_id: &str, mut request: impl F
     let results = SummaryResultRepository::new(store);
     let mut candidates = results.reusable_chunks(task_id)?;
     let total = task.chunks.len();
+    let direct_report = total == 1
+        && task.execution_kind == SummaryExecutionKind::Api
+        && !task.visual_material_authorized;
+    let progress = total as f64 / (total + 1) as f64;
     let mut chunk_results = Vec::with_capacity(total);
     for chunk in &task.chunks {
         let images = materials
@@ -146,20 +151,23 @@ fn execute_with_request(store: &ProjectStore, task_id: &str, mut request: impl F
             result, &body_ids, &chunk.context_segment_ids, &timestamps,
             task.playback_cutoff_ms, chunk.ordinal,
         );
-        let saved = candidates.remove(&chunk.id).filter(|result| validate(result).is_ok());
-        let result = if let Some(result) = saved {
+        let saved = candidates.remove(&chunk.id).filter(|saved| validate(&saved.result).is_ok());
+        let checkpoint = if let Some(saved) = saved {
             if chunk.status != "completed" {
-                results.save_chunk(&chunk.id, &result)?;
+                results.save_chunk(&chunk.id, &saved)?;
             }
-            result
+            saved
         } else {
             results.begin_chunk(&chunk.id)?;
-            let prompt = execution_prompts::chunk(
-                &task, chunk.ordinal, &cues(&chunk.context_segment_ids), &cues(&chunk.segment_ids),
-            )?;
+            let body = cues(&chunk.segment_ids);
+            let prompt = if direct_report {
+                execution_prompts::single_text_report(&task, &body)?
+            } else {
+                execution_prompts::chunk(&task, chunk.ordinal, &cues(&chunk.context_segment_ids), &body)?
+            };
             let raw = request(
                 store, &task, &format!("chunk-{}", chunk.ordinal), Some(&chunk.id),
-                images, prompt, 4_096,
+                images, prompt, if direct_report { REPORT_OUTPUT_TOKENS } else { 4_096 },
             )?;
             if tasks.cancellation_requested(task_id)? {
                 tasks.finish_cancelled(task_id)?;
@@ -168,22 +176,29 @@ fn execute_with_request(store: &ProjectStore, task_id: &str, mut request: impl F
             let result = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
                 .map_err(|error| StoreError::Validation(format!("分块结果 JSON 无效：{error}")))?;
             validate(&result)?;
-            results.save_chunk(&chunk.id, &result)?;
-            result
+            let generated = ChunkCheckpoint { result, direct_report };
+            results.save_chunk(&chunk.id, &generated)?;
+            generated
         };
-        chunk_results.push(result);
-        if chunk.status != "completed" {
+        let report = checkpoint.result;
+        if direct_report && checkpoint.direct_report
+            && validate_report(&task, &materials, &report, !report.examples_and_scenarios.is_empty()).is_ok()
+        {
+            tasks.set_task_state(task_id, "validating", "validating", progress)?;
+            results.save_summary(task_id, &report, false)?;
+            return Ok(());
+        }
+        chunk_results.push(report);
+        if chunk.status != "completed" && !direct_report {
             let progress = chunk_results.len() as f64 / (total + 1) as f64;
             tasks.set_task_state(task_id, "running", "analyzing_chunks", progress)?;
         }
     }
     task = tasks.get(task_id)?;
-    tasks.set_task_state(
-        task_id,
-        "validating",
-        "synthesizing",
-        total as f64 / (total + 1) as f64,
-    )?;
+    let require_examples = chunk_results
+        .iter()
+        .any(|chunk| !chunk.examples_and_scenarios.is_empty());
+    tasks.set_task_state(task_id, "validating", "synthesizing", progress)?;
     let final_prompt = execution_prompts::final_synthesis(&task, &chunk_results)?;
     let raw = request(
         store,
@@ -192,7 +207,7 @@ fn execute_with_request(store: &ProjectStore, task_id: &str, mut request: impl F
         None,
         Vec::new(),
         final_prompt,
-        12_288,
+        REPORT_OUTPUT_TOKENS,
     )?;
     if tasks.cancellation_requested(task_id)? {
         tasks.finish_cancelled(task_id)?;
@@ -200,30 +215,8 @@ fn execute_with_request(store: &ProjectStore, task_id: &str, mut request: impl F
     }
     let result: SummaryResult = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
         .map_err(|error| StoreError::Validation(format!("最终总结 JSON 无效：{error}")))?;
-    let allowed = task
-        .chunks
-        .iter()
-        .flat_map(|chunk| chunk.segment_ids.iter().cloned())
-        .collect();
-    let required_chunk_ids = task
-        .chunks
-        .iter()
-        .map(|chunk| chunk.segment_ids.iter().cloned().collect())
-        .collect::<Vec<HashSet<String>>>();
-    let require_examples = chunk_results
-        .iter()
-        .any(|chunk| !chunk.examples_and_scenarios.is_empty());
-    validate_final_result(
-        &result,
-        &allowed,
-        &materials.frames.iter().map(|frame| frame.metadata.timestamp_ms).collect(),
-        task.playback_cutoff_ms,
-        &required_chunk_ids,
-        require_examples,
-        task.analysis_mode,
-    )?;
-    let visual_used = !materials.frames.is_empty();
-    SummaryResultRepository::new(store).save_summary(task_id, &result, visual_used)?;
+    validate_report(&task, &materials, &result, require_examples)?;
+    results.save_summary(task_id, &result, !materials.frames.is_empty())?;
     Ok(())
 }
 
@@ -367,6 +360,17 @@ fn resume_manual(store: &ProjectStore, task: &SummaryTask, materials: &verified_
     repository.set_task_state(&task.id, "validating", "validating", task.progress)?;
     let result: SummaryResult = serde_json::from_slice(&fs::read(result_path)?)
         .map_err(|error| StoreError::Validation(format!("手动总结结果无效：{error}")))?;
+    validate_report(task, materials, &result, false)?;
+    SummaryResultRepository::new(store).save_summary(&task.id, &result, false)?;
+    repository.get(&task.id)
+}
+
+fn validate_report(
+    task: &SummaryTask,
+    materials: &verified_materials::VerifiedMaterials,
+    result: &SummaryResult,
+    require_examples: bool,
+) -> Result<(), StoreError> {
     let allowed = task
         .chunks
         .iter()
@@ -378,16 +382,14 @@ fn resume_manual(store: &ProjectStore, task: &SummaryTask, materials: &verified_
         .map(|chunk| chunk.segment_ids.iter().cloned().collect())
         .collect::<Vec<HashSet<String>>>();
     validate_final_result(
-        &result,
+        result,
         &allowed,
         &materials.frames.iter().map(|frame| frame.metadata.timestamp_ms).collect(),
         task.playback_cutoff_ms,
         &required_chunk_ids,
-        false,
+        require_examples,
         task.analysis_mode,
-    )?;
-    SummaryResultRepository::new(store).save_summary(&task.id, &result, false)?;
-    repository.get(&task.id)
+    )
 }
 
 #[cfg(test)]

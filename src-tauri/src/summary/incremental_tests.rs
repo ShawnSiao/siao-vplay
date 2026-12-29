@@ -53,12 +53,21 @@ fn response(ordinals: Vec<usize>, ids: Vec<&str>) -> String {
 
 fn run(store: &ProjectStore, task: &SummaryTask) -> Vec<String> {
     let mut calls = Vec::new();
-    execute_with_request(store, &task.id, |_, task, name, id, _, prompt, _| {
+    execute_with_request(store, &task.id, |_, task, name, id, _, prompt, budget| {
         calls.push(name.to_owned());
         if let Some(id) = id {
             let chunk = task.chunks.iter().find(|chunk| chunk.id == id).unwrap();
             let (context, body) = prompt.split_once("本块正文 JSON：\n").unwrap();
-            let (_, context) = context.split_once("前置上下文 JSON：\n").unwrap();
+            let context =
+                if task.chunks.len() == 1 && task.execution_kind == SummaryExecutionKind::Api {
+                    assert_eq!(budget, 12_288);
+                    assert!(context.contains("生成最终解读"));
+                    assert!(context.contains(&task.prompt_snapshot.composed_prompt));
+                    "[]"
+                } else {
+                    assert_eq!(budget, 4_096);
+                    context.split_once("前置上下文 JSON：\n").unwrap().1
+                };
             for (json, expected) in [
                 (context, &chunk.context_segment_ids),
                 (body, &chunk.segment_ids),
@@ -75,6 +84,8 @@ fn run(store: &ProjectStore, task: &SummaryTask) -> Vec<String> {
                 vec![&chunk.segment_ids[0]],
             ))
         } else {
+            assert_eq!(budget, 12_288);
+            assert!(!prompt.contains("_directReport"));
             let ids = task
                 .chunks
                 .iter()
@@ -98,7 +109,7 @@ fn run(store: &ProjectStore, task: &SummaryTask) -> Vec<String> {
 }
 
 #[test]
-fn expanding_progress_reuses_verified_blocks_and_always_synthesizes() {
+fn expanding_progress_reuses_a_single_pass_report_and_synthesizes_multiple_blocks() {
     for reuse in [false, true] {
         let (_dir, store, mut input) = fixture();
         let mut requests = 0;
@@ -111,13 +122,15 @@ fn expanding_progress_reuses_verified_blocks_and_always_synthesizes() {
             let task = prepare(&store, input.clone()).unwrap();
             let calls = run(&store, &task);
             requests += calls.len();
-            if reuse {
+            if blocks == 1 {
+                assert_eq!(calls, ["chunk-0"]);
+            } else if reuse {
                 assert_eq!(calls, [format!("chunk-{}", blocks - 1), "final".into()]);
             } else {
                 assert_eq!(calls.len(), blocks as usize + 1);
             }
         }
-        assert_eq!(requests, if reuse { 8 } else { 14 });
+        assert_eq!(requests, if reuse { 7 } else { 13 });
     }
 }
 
@@ -221,4 +234,160 @@ fn reuse_is_scoped_to_model_service_template_version_and_authorized_progress() {
         )
         .unwrap();
     assert!(results.reusable_chunks(&target.id).unwrap().is_empty());
+}
+
+#[test]
+fn single_text_report_resumes_a_validated_checkpoint_without_another_request() {
+    let (_dir, store, input) = fixture();
+    let task = prepare(&store, input).unwrap();
+    let tasks = SummaryTaskRepository::new(&store);
+    tasks
+        .set_task_state(&task.id, "running", "analyzing_chunks", 0.0)
+        .unwrap();
+    let checkpoint = ChunkCheckpoint {
+        result: serde_json::from_str(&response(vec![1], vec!["past"])).unwrap(),
+        direct_report: true,
+    };
+    SummaryResultRepository::new(&store)
+        .save_chunk(&task.chunks[0].id, &checkpoint)
+        .unwrap();
+    assert_eq!(tasks.recover_interrupted().unwrap(), 1);
+    tasks.claim_for_execution(&task.id).unwrap();
+    assert!(run(&store, &task).is_empty());
+    let result = SummaryResultRepository::new(&store)
+        .get_summary(&tasks.get(&task.id).unwrap().output_summary_id.unwrap())
+        .unwrap();
+    assert_eq!(result.result.title, "summary");
+    assert!(!result.visual_material_used);
+    assert!(
+        !result.result.speaker_narrative[0].evidence[0]
+            .citations
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_valid_chunk_missing_technical_requirements_still_needs_final_synthesis() {
+    let (_dir, store, mut input) = fixture();
+    input.analysis_mode = AnalysisMode::SoftwareArchitecture;
+    let task = prepare(&store, input).unwrap();
+    let mut calls = Vec::new();
+    let error = execute_with_request(&store, &task.id, |_, _, name, _, _, _, _| {
+        calls.push(name.to_owned());
+        Ok(response(vec![1], vec!["past"]))
+    })
+    .unwrap_err();
+    assert_eq!(calls, ["chunk-0", "final"]);
+    assert!(error.to_string().contains("技术总结必须包含"));
+    let tasks = SummaryTaskRepository::new(&store);
+    let failed = tasks.get(&task.id).unwrap();
+    assert!(failed.output_summary_id.is_none());
+    assert_eq!(failed.chunks[0].status, "completed");
+    tasks
+        .fail(&task.id, "summary_result_invalid", "invalid")
+        .unwrap();
+    tasks.claim_for_execution(&task.id).unwrap();
+    calls.clear();
+    execute_with_request(&store, &task.id, |_, _, name, _, _, _, _| {
+        calls.push(name.to_owned());
+        let mut valid: serde_json::Value =
+            serde_json::from_str(&response(vec![1], vec!["past"])).unwrap();
+        valid["principlesOrArchitecture"] = valid["speakerNarrative"].clone();
+        valid["designTradeoffs"] = valid["speakerNarrative"].clone();
+        Ok(valid.to_string())
+    })
+    .unwrap();
+    assert_eq!(calls, ["final"]);
+    assert_eq!(tasks.get(&task.id).unwrap().status, "completed");
+}
+
+#[test]
+fn single_text_report_rejects_out_of_scope_evidence_before_saving_or_synthesizing() {
+    let (_dir, store, mut input) = fixture();
+    input.playback_cutoff_ms = Some(1_000);
+    let task = prepare(&store, input).unwrap();
+    let mut calls = Vec::new();
+    let error = execute_with_request(&store, &task.id, |_, _, name, _, _, prompt, _| {
+        calls.push(name.to_owned());
+        assert!(!prompt.contains("future"));
+        Ok(response(vec![1], vec!["future"]))
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("范围外"));
+    assert_eq!(calls, ["chunk-0"]);
+    assert!(
+        SummaryResultRepository::new(&store)
+            .reusable_chunks(&task.id)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn codex_still_synthesizes_one_chunk_separately() {
+    let (_dir, store, mut input) = fixture();
+    input.execution_kind = SummaryExecutionKind::Codex;
+    let task = prepare(&store, input).unwrap();
+    assert_eq!(run(&store, &task), ["chunk-0", "final"]);
+}
+
+#[test]
+fn cancelled_single_pass_does_not_commit_the_response_or_request_synthesis() {
+    let (_dir, store, input) = fixture();
+    let task = prepare(&store, input).unwrap();
+    let tasks = SummaryTaskRepository::new(&store);
+    let mut calls = Vec::new();
+    execute_with_request(&store, &task.id, |_, _, name, _, _, _, _| {
+        calls.push(name.to_owned());
+        tasks.request_cancel(&task.id)?;
+        Ok(response(vec![1], vec!["past"]))
+    })
+    .unwrap();
+    assert_eq!(calls, ["chunk-0"]);
+    let cancelled = tasks.get(&task.id).unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    assert_eq!(cancelled.chunks[0].status, "cancelled");
+    assert!(cancelled.output_summary_id.is_none());
+}
+
+#[test]
+fn legacy_unmarked_checkpoint_needs_synthesis_even_if_it_meets_report_requirements() {
+    let (_dir, store, input) = fixture();
+    let task = prepare(&store, input).unwrap();
+    let tasks = SummaryTaskRepository::new(&store);
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&response(vec![1], vec!["past"])).unwrap();
+    raw["_directReport"] = true.into();
+    let chunk = ChunkCheckpoint {
+        result: serde_json::from_value(raw).unwrap(),
+        direct_report: false,
+    };
+    assert!(
+        !serde_json::to_string(&chunk)
+            .unwrap()
+            .contains("_directReport")
+    );
+    SummaryResultRepository::new(&store)
+        .save_chunk(&task.chunks[0].id, &chunk)
+        .unwrap();
+    tasks
+        .fail(&task.id, "summary_worker_start_failed", "interrupted")
+        .unwrap();
+    tasks.claim_for_execution(&task.id).unwrap();
+    assert_eq!(run(&store, &task), ["final"]);
+}
+
+#[test]
+fn single_pass_marker_is_checked_with_the_checkpoint_hash() {
+    let (_dir, store, input) = fixture();
+    let task = prepare(&store, input).unwrap();
+    assert_eq!(run(&store, &task), ["chunk-0"]);
+    let id = &task.chunks[0].id;
+    let results = SummaryResultRepository::new(&store);
+    assert!(results.reusable_chunks(&task.id).unwrap()[id].direct_report);
+    store.connect().unwrap().execute(
+        "UPDATE summary_chunks SET result_json = replace(result_json, '_directReport', 'removed') WHERE id = ?1",
+        [id],
+    ).unwrap();
+    assert!(results.reusable_chunks(&task.id).unwrap().is_empty());
 }

@@ -12,6 +12,15 @@ use super::{
 mod citation_integrity_tests;
 use crate::store::{ProjectStore, StoreError};
 
+// Only the local executor can mark a checkpoint as generated with the final-report prompt.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct ChunkCheckpoint {
+    #[serde(flatten)]
+    pub result: SummaryResult,
+    #[serde(rename = "_directReport", default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct_report: bool,
+}
+
 pub(crate) struct SummaryResultRepository<'a> {
     store: &'a ProjectStore,
 }
@@ -30,12 +39,12 @@ impl<'a> SummaryResultRepository<'a> {
         Ok(())
     }
 
-    pub(crate) fn save_chunk(
+    pub(super) fn save_chunk(
         &self,
         chunk_id: &str,
-        result: &SummaryResult,
+        checkpoint: &ChunkCheckpoint,
     ) -> Result<(), StoreError> {
-        let bytes = serde_json::to_vec(result)
+        let bytes = serde_json::to_vec(checkpoint)
             .map_err(|error| StoreError::Validation(error.to_string()))?;
         self.store.connect()?.execute(
             "UPDATE summary_chunks SET status = 'completed', result_json = ?2,
@@ -66,10 +75,10 @@ impl<'a> SummaryResultRepository<'a> {
         Ok(())
     }
 
-    pub(crate) fn reusable_chunks(
+    pub(super) fn reusable_chunks(
         &self,
         task_id: &str,
-    ) -> Result<std::collections::HashMap<String, SummaryResult>, StoreError> {
+    ) -> Result<std::collections::HashMap<String, ChunkCheckpoint>, StoreError> {
         let connection = self.store.connect()?;
         let mut statement = connection.prepare(include_str!("reusable_chunks.sql"))?;
         let mut rows = statement.query([task_id])?;

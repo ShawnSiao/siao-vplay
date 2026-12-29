@@ -63,7 +63,7 @@ fn reopening_after_chunk_failure_only_requests_unfinished_chunks() {
 fn worker_launch_failure_releases_project_and_leaves_task_retryable() {
     let (_directory, store, task) = super::super::test_support::prepared_summary();
     let repository = SummaryTaskRepository::new(&store);
-    let result: SummaryResult = serde_json::from_value(
+    let result: ChunkCheckpoint = serde_json::from_value(
         serde_json::json!({"title":"saved", "overview":"completed chunk"}),
     ).unwrap();
     SummaryResultRepository::new(&store).save_chunk(&task.chunks[0].id, &result).unwrap();
@@ -78,7 +78,7 @@ fn worker_launch_failure_releases_project_and_leaves_task_retryable() {
     assert_eq!(failed.error_code.as_deref(), Some("summary_worker_start_failed"));
     assert_eq!(failed.chunks[0].status, "completed");
     assert_eq!(SummaryResultRepository::new(&store).reusable_chunks(&task.id)
-        .unwrap()[&task.chunks[0].id].overview, "completed chunk");
+        .unwrap()[&task.chunks[0].id].result.overview, "completed chunk");
     let deleting = crate::project_operations::Deletion::acquire(&store, &task.project_id).unwrap();
     drop(deleting);
     repository.claim_for_execution(&task.id).unwrap();

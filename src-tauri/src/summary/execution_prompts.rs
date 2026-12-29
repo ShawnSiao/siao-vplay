@@ -56,6 +56,38 @@ pub(crate) fn chunk(
     ))
 }
 
+const REPORT_REQUIREMENTS: &str = r#"目标不是粗略摘要，而是一份可以保存和连续阅读的详细视频解读：
+- overview 用 3 至 5 个完整段落回答‘讲者到底讲了什么’，说明核心论点、展开路径和最终结论；
+- speakerNarrative 按主题或章节还原讲述脉络，写清人物或讲者提出的问题、论据、解释和转折；
+- coreConcepts 解释关键知识，不只列定义，还要说明作用、关系和为何重要；
+- principlesOrArchitecture 详细描述原理步骤、组件职责、数据流、因果链或系统边界；
+- examplesAndScenarios 单独说明视频中的例子、演示、类比、使用场景及例子证明了什么；如果全部分块都没有这类内容，返回空数组并在 limitations 说明视频未提供具体例子，不得编造；
+- designTradeoffs 说明限制、设计权衡、反例、风险和待外部验证内容；
+- conclusions 给出从视频材料可得出的结论，不把视频主张冒充外部事实；
+- 软件架构内容可给 Mermaid，但正文必须独立完整，不能用图替代解释。
+
+合并重复论点，但不要因合并而丢失细节。每个章节正文应为有逻辑的长段落，避免‘视频介绍了……’式空泛句。每个分块都必须至少保留一条有效字幕证据。保留内部证据 ID 供系统校验，不要输出 citations 字段，播放器会在本机将 ID 转换为时间范围和短摘录。"#;
+
+pub(crate) fn single_text_report(
+    task: &SummaryTask,
+    body: &[&SubtitleSegment],
+) -> Result<String, StoreError> {
+    let body = cue_json(body)?;
+    Ok(format!(
+        r#"{}
+
+分析模式：{:?}
+授权范围内只有一个字幕分块。直接根据下列正文生成最终解读，必须输出 formatVersion=2，coveredChunkOrdinals 必须精确为 [1]。
+speakerNarrative 和 coreConcepts 均不可为空，技术模式还须包含 principlesOrArchitecture 和 designTradeoffs。每个章节都应引用正文字幕 ID，材料不足时说明局限，不得编造。
+
+{REPORT_REQUIREMENTS}
+
+本块正文 JSON：
+{body}"#,
+        task.prompt_snapshot.composed_prompt, task.analysis_mode
+    ))
+}
+
 pub(crate) fn final_synthesis(
     task: &SummaryTask,
     results: &[SummaryResult],
@@ -68,17 +100,7 @@ pub(crate) fn final_synthesis(
 
 只综合下列已经校验的分块结果，不读取原始字幕或其他材料。必须输出 formatVersion=2，coveredChunkOrdinals 必须精确为 {:?}。
 
-目标不是粗略摘要，而是一份可以保存和连续阅读的详细视频解读：
-- overview 用 3 至 5 个完整段落回答‘讲者到底讲了什么’，说明核心论点、展开路径和最终结论；
-- speakerNarrative 按主题或章节还原讲述脉络，写清人物或讲者提出的问题、论据、解释和转折；
-- coreConcepts 解释关键知识，不只列定义，还要说明作用、关系和为何重要；
-- principlesOrArchitecture 详细描述原理步骤、组件职责、数据流、因果链或系统边界；
-- examplesAndScenarios 单独说明视频中的例子、演示、类比、使用场景及例子证明了什么；如果全部分块都没有这类内容，返回空数组并在 limitations 说明视频未提供具体例子，不得编造；
-- designTradeoffs 说明限制、设计权衡、反例、风险和待外部验证内容；
-- conclusions 给出从视频材料可得出的结论，不把视频主张冒充外部事实；
-- 软件架构内容可给 Mermaid，但正文必须独立完整，不能用图替代解释。
-
-合并重复论点，但不要因合并而丢失细节。每个章节正文应为有逻辑的长段落，避免‘视频介绍了……’式空泛句。每个分块都必须至少保留一条有效字幕证据。保留内部证据 ID 供系统校验，不要输出 citations 字段，播放器会在本机将 ID 转换为时间范围和短摘录。
+{REPORT_REQUIREMENTS}
 
 已校验分块结果：
 {}"#,
