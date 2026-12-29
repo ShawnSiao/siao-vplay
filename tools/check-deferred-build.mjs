@@ -29,6 +29,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const manifest = JSON.parse(await readFile(resolve(directory, ".vite/manifest.json"), "utf8"));
   const files = checkDeferredBuild(manifest, "index.html", [
     "src/features/environment-settings/EnvironmentSettingsDialog.tsx",
+    "src/components/SubtitleImportDialog.tsx",
+    "src/components/TranslationDialog.tsx",
+    "src/components/SubtitleRevisionDialog.tsx",
+    "src/components/SubtitleDeliveryDialog.tsx",
     "src/lib/subtitlePreviewContract.ts",
     ...["library-rebuild-preview", "library-rebuild-result", "library-rescan-preview", "library-rescan-result"]
       .map(name => `src/generated/${name}.validator.mjs`),

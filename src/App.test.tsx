@@ -1140,12 +1140,14 @@ beforeEach(() => {
 
 describe("App", () => {
   async function getOverflowCommand(name: string | RegExp) {
-    const visibleCommand = screen.queryByRole("menuitem", { name });
-    if (visibleCommand) {
-      return visibleCommand;
+    if (!screen.queryByRole("menuitem", { name })) {
+      fireEvent.click(await screen.findByRole("button", { name: /^更多$/ }));
     }
-    fireEvent.click(await screen.findByRole("button", { name: /^更多$/ }));
-    return screen.getByRole("menuitem", { name });
+    return waitFor(() => {
+      const command = screen.getByRole("menuitem", { name });
+      expect(command).toBeEnabled();
+      return command;
+    });
   }
 
   async function getAddMediaCommand(name: string | RegExp) {
@@ -1832,6 +1834,7 @@ describe("App", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /继续播放/ }));
     fireEvent.click(await getOverflowCommand(/导出字幕与视频/));
+    await waitFor(() => expect(desktopMocks.listSubtitleBurnJobs).toHaveBeenCalledWith(project.id));
     fireEvent.click(await screen.findByRole("button", { name: /最近一次烧录/ }));
     expect(
       await screen.findByRole("heading", { name: "上次任务已中断" }),

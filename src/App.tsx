@@ -36,10 +36,6 @@ import { createDeferredDialog } from "./components/createDeferredDialog";
 import { useExternalAgentResults } from "./features/ai-tasks/useExternalAgentResults";
 import { backgroundResultNotice } from "./features/ai-tasks/backgroundNotice";
 import { useCapabilityPreparation } from "./features/resources/useCapabilityPreparation";
-import { SubtitleImportDialog } from "./components/SubtitleImportDialog";
-import { SubtitleDeliveryDialog } from "./components/SubtitleDeliveryDialog";
-import { SubtitleRevisionDialog } from "./components/SubtitleRevisionDialog";
-import { TranslationDialog } from "./components/TranslationDialog";
 import { DesktopShell } from "./features/shell/DesktopShell";
 import { useDesktopMediaDrop } from "./features/shell/useDesktopMediaDrop";
 import { useShellController } from "./features/shell/useShellController";
@@ -75,6 +71,22 @@ import type {
 const EnvironmentSettingsDialog = createDeferredDialog(
   () => import("./features/environment-settings/EnvironmentSettingsDialog").then(module => module.EnvironmentSettingsDialog),
   "设置",
+);
+const SubtitleImportDialog = createDeferredDialog(
+  () => import("./components/SubtitleImportDialog").then(module => module.SubtitleImportDialog),
+  "准备原文字幕",
+);
+const TranslationDialog = createDeferredDialog(
+  () => import("./components/TranslationDialog").then(module => module.TranslationDialog),
+  "翻译字幕",
+);
+const SubtitleRevisionDialog = createDeferredDialog(
+  () => import("./components/SubtitleRevisionDialog").then(module => module.SubtitleRevisionDialog),
+  "轻量字幕修正",
+);
+const SubtitleDeliveryDialog = createDeferredDialog(
+  () => import("./components/SubtitleDeliveryDialog").then(module => module.SubtitleDeliveryDialog),
+  "导出与烧录",
 );
 
 export default function App() {
