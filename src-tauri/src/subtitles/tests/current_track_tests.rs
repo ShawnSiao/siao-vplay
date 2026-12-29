@@ -65,3 +65,56 @@ fn benchmark_current_tracks_across_projects() {
         assert_eq!(*expected_bytes.get_or_insert((body_bytes, metadata_bytes)), (body_bytes, metadata_bytes));
     }
 }
+
+#[test]
+fn playback_loads_only_the_selected_language_and_checks_the_source_on_switch() {
+    let (_temp, store, project, original) = create_store_with_subtitles();
+    for lang in ["ja", "zh-cn", "ko"] {
+        add_translation(&store, &project, &original.id, lang, lang);
+    }
+    let connection = store.connect().unwrap();
+    // The picker must remain usable even if an unselected body cannot be decoded.
+    connection.execute("UPDATE subtitle_versions SET preflight_json = 'broken' WHERE id = 'ko'", []).unwrap();
+    for (preference, selected) in [("JA", "ja"), ("missing", "zh-cn")] {
+        let (inventory, versions) = playback::load(&store, &project, preference, None).unwrap();
+        assert_eq!(inventory.len(), 4);
+        assert_eq!(versions.len(), 2);
+        assert_eq!(versions[0].id, original.id);
+        assert_eq!(versions[1].language_code, selected);
+        let (_, changed) = playback::load(&store, &project, preference, Some(&original.id)).unwrap();
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].language_code, selected);
+    }
+    assert!(playback::load(&store, &project, "ko", None).is_err());
+    assert!(playback::load(&store, &project, "ja", Some("stale")).is_err());
+    assert!(playback::load(&store, "missing", "ja", None).is_err());
+}
+
+#[test]
+#[ignore = "synthetic six-track playback read and serialization benchmark"]
+fn benchmark_multilingual_open() {
+    let (_temp, store, project, original) = create_store_with_subtitles();
+    let connection = store.connect().unwrap();
+    connection.execute(
+        "WITH RECURSIVE cues(i) AS (SELECT 3 UNION ALL SELECT i+1 FROM cues WHERE i < 3000)
+         INSERT INTO subtitle_segments (id,version_id,ordinal,start_ms,end_ms,text)
+         SELECT 'original-'||i,?1,i,i*2000,i*2000+1250,'An example caption.' FROM cues",
+        [&original.id],
+    ).unwrap();
+    for lang in ["ja", "zh-cn", "ko", "fr", "th"] {
+        add_translation(&store, &project, &original.id, lang, lang);
+        connection.execute(
+            "INSERT INTO subtitle_segments (id,version_id,source_segment_id,ordinal,start_ms,end_ms,text)
+             SELECT ?1||id,?1,id,ordinal,start_ms,end_ms,'Synthetic translation.' FROM subtitle_segments WHERE version_id=?2",
+            params![lang, original.id],
+        ).unwrap();
+    }
+    let all = || list_current_subtitle_versions(&store, &project).unwrap();
+    let selected = || playback::load(&store, &project, "ja", None).unwrap();
+    all(); selected();
+    let (full, before) = super::metadata_benchmark::measure("six full tracks", all);
+    let ((inventory, bodies), after) = super::metadata_benchmark::measure("six tracks, two bodies", selected);
+    assert_eq!((full.len(), inventory.len(), bodies.len()), (6, 6, 2));
+    assert!(full.iter().all(|v| v.segments.len() == 3000));
+    assert!(after < before / 2);
+}

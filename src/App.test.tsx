@@ -1,5 +1,5 @@
 import { setupLibraryQueryMocks, createMockOverviewReaders } from "./test/libraryQueryMocks";
-import { readMockSubtitlePage } from "./test/subtitleHistoryPageMock";
+import { readMockPlaybackSubtitles, readMockSubtitlePage } from "./test/subtitleHistoryPageMock";
 import { confirmProjectDeletion } from "./test/confirmProjectDeletion";
 import { verifyRejectedStartupStatus } from "./appStartupStatusTest";
 import { verifySummaryWhileWatchingOtherVideo } from "./appSummaryActivityTest";
@@ -81,7 +81,7 @@ const desktopMocks = vi.hoisted(() => ({
   importSubtitleFile: vi.fn(),
   inspectEmbeddedSubtitle: vi.fn(),
   importEmbeddedSubtitle: vi.fn(),
-  listSubtitleVersions: vi.fn(),
+  listSubtitleVersions: vi.fn(), getPlaybackSubtitles: vi.fn(),
   getSubtitleVersion: vi.fn(),
   listSubtitleVersionMetadata: vi.fn(),
   reviseSubtitleVersion: vi.fn(),
@@ -915,6 +915,7 @@ beforeEach(() => {
     sourceLabel: embeddedSubtitlePreview.sourceLabel,
   });
   desktopMocks.listSubtitleVersions.mockResolvedValue([]);
+  desktopMocks.getPlaybackSubtitles.mockImplementation(readMockPlaybackSubtitles(desktopMocks.listSubtitleVersions));
   desktopMocks.getSubtitleVersion.mockImplementation(async (projectId: string, versionId: string) => {
     const versions = await desktopMocks.listSubtitleVersions(projectId, false);
     const version = versions.find((item: SubtitleVersion) => item.id === versionId);
@@ -1736,7 +1737,7 @@ describe("App", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /继续播放/ }));
     fireEvent.click(await getOverflowCommand(/导出字幕与视频/));
-
+    await act(() => vi.dynamicImportSettled());
     expect(screen.getByRole("button", { name: "关闭" })).toHaveFocus();
     fireEvent.click(await screen.findByRole("button", { name: "双语" }));
     fireEvent.change(screen.getByRole("combobox", { name: "字幕文件格式" }), {

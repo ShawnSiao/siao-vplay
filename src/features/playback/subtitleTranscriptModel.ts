@@ -47,18 +47,13 @@ export function pairSubtitleSegments(
   const allTranslations = orderedSegments(translatedVersion);
   const pairs: SubtitlePair[] = [];
   const originalById = new Map(allOriginals.map((segment) => [segment.id, segment]));
-  const originalByLineage = new Map<string, SubtitleSegment | null>();
-  for (const segment of allOriginals) {
-    originalByLineage.set(segment.lineageId,
-      originalByLineage.has(segment.lineageId) ? null : segment);
-  }
   const matchedOriginals = new Set<string>();
   // Explicit references must never fall back to timestamp guesses, even when
   // the referenced original was removed or a duplicate translation exists.
   for (const translation of allTranslations) {
     if (!translation.sourceSegmentId) continue;
-    const original = originalById.get(translation.sourceSegmentId)
-      ?? originalByLineage.get(translation.sourceSegmentId);
+    // Only the store can verify that an earlier source revision has unchanged text.
+    const original = originalById.get(translation.sourceSegmentId);
     if (original && !matchedOriginals.has(original.id)) {
       matchedOriginals.add(original.id);
       pairs.push({ original, translation });

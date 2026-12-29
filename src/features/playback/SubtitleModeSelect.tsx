@@ -19,15 +19,22 @@ export function SubtitleModeSelect({ mode, visible, hasOriginal, tracks, onChang
     <select
       aria-label="字幕显示"
       className={multiple ? "caption-select multilingual" : "caption-select"}
-      value={visible ? value : "off"}
+      value={tracks.pending ? "pending" : visible ? value : "off"}
+      aria-busy={Boolean(tracks.pending)}
       onChange={event => {
         const [next, language] = event.target.value.split(":");
-        onChangeVisibility(next !== "off");
-        if (next === "off") return;
-        if (language) selectLanguage(language);
-        if (next === "translation" || next === "bilingual" || next === "original") onChangeMode(next);
+        const apply = () => {
+          onChangeVisibility(next !== "off");
+          if (next === "translation" || next === "bilingual" || next === "original") onChangeMode(next);
+        };
+        if (language) selectLanguage(language, apply);
+        else {
+          tracks.cancelSelection?.();
+          apply();
+        }
       }}
     >
+      {tracks.pending ? <option value="pending" disabled>读取中…</option> : null}
       <option value="original" disabled={!hasOriginal}>原文字幕</option>
       {multiple ? (
         <>

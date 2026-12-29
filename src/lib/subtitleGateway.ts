@@ -42,6 +42,31 @@ export async function listSubtitleVersions(
   return parseSubtitleBodies(await invoke<unknown>("list_subtitle_versions", { projectId, includeHistory }), projectId);
 }
 
+export type PlaybackSubtitles = { inventory: SubtitleVersionMetadata[]; versions: SubtitleVersion[] };
+
+export async function getPlaybackSubtitles(
+  projectId: string, language: string, knownOriginalId: string | null = null,
+): Promise<PlaybackSubtitles> {
+  const value = await invoke<unknown>("get_playback_subtitles", { projectId, language, knownOriginalId });
+  if (!Array.isArray(value) || value.length !== 2) throw new Error("播放字幕列表格式无效。");
+  const inventory = parseSubtitleMetadata(value[0]);
+  const versions = parseSubtitleBodies(value[1], projectId);
+  const ids = new Set(inventory.map(v => v.id));
+  const original = inventory.find(v => v.role === "original");
+  const translations = inventory.filter(v => v.role === "translation");
+  const selected = translations.find(v => v.languageCode.toLowerCase() === language.toLowerCase())
+    ?? translations.find(v => v.languageCode.toLowerCase() === "zh-cn") ?? translations[0];
+  const expected = [knownOriginalId ? undefined : original, selected].filter(v => v !== undefined);
+  if (ids.size !== inventory.length || inventory.some(v => !v.isCurrent || v.projectId !== projectId || !v.id.trim()) ||
+      inventory.length > translations.length + 1 || (knownOriginalId && knownOriginalId !== original?.id) ||
+      versions.length !== expected.length || versions.some(body => !expected.some(v =>
+        v.id === body.id && v.trackId === body.trackId && v.role === body.role && body.isCurrent &&
+        v.languageCode === body.languageCode && v.versionNumber === body.versionNumber && v.segmentCount === body.segments.length))) {
+    throw new Error("字幕版本已变化，请重新读取。");
+  }
+  return { inventory, versions };
+}
+
 export async function getSubtitleVersion(projectId: string, versionId: string): Promise<SubtitleVersion> {
   return parseSubtitleBody(await invoke<unknown>("get_subtitle_version", { projectId, versionId }), projectId, versionId);
 }

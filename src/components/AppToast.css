@@ -16,6 +16,15 @@
   box-shadow: 0 15px 50px rgb(0 0 0 / 46%);
 }
 
+/* Keep the caption selector and transport controls usable during a retry. */
+.desktop-shell-player ~ .toast,
+.desktop-shell-player .toast {
+  top: 56px;
+  bottom: auto;
+  right: 50%;
+  transform: translateX(50%);
+}
+
 .toast-success {
   border-color: rgb(75 201 155 / 55%);
   background: rgb(16 49 40 / 97%);

@@ -25,6 +25,8 @@ type DesktopShellProps = {
   localResourceStatus: LocalResourceStatus | null;
   previewMode: boolean;
   mediaTitle: string | null;
+  subtitleStatus?: "loading" | "failed" | null;
+  onRetrySubtitles?: () => void;
   currentSubtitleCount: number | null;
   currentTranslationCount: number | null;
   currentTranslationLanguage?: string;
@@ -69,7 +71,7 @@ export function DesktopShell({
   localResourceStatus,
   previewMode,
   mediaTitle,
-  currentSubtitleCount,
+  currentSubtitleCount, subtitleStatus, onRetrySubtitles,
   currentTranslationCount,
   currentTranslationLanguage,
   canReviseSubtitles,
@@ -404,7 +406,9 @@ export function DesktopShell({
       <footer className="desktop-statusbar" aria-label="媒体库状态">
         <div>
           <span>
-            {playerActive
+            {playerActive && subtitleStatus === "failed" ? (
+              <button type="button" className="shell-command" onClick={onRetrySubtitles}>字幕读取失败，重试</button>
+            ) : playerActive && subtitleStatus === "loading" ? "正在读取字幕…" : playerActive
               ? currentSubtitleCount === null
                 ? "字幕未准备"
                 : currentTranslationCount === null

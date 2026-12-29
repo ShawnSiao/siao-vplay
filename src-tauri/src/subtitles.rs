@@ -1,9 +1,12 @@
 #[cfg(test)]
 mod wire_schema;
 pub(crate) mod metadata;
+pub(crate) mod playback;
 pub(crate) mod metadata_page;
 mod metadata_snapshot;
+mod alignment;
 mod read;
+pub(crate) use alignment::{align_current_translation, align_for_bilingual_export};
 pub use read::{get_subtitle_version, list_current_subtitle_versions, list_subtitle_versions};
 
 use std::{

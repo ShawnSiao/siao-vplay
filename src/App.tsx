@@ -25,8 +25,8 @@ import { usePlaybackPersistence } from "./features/playback/usePlaybackPersisten
 import { useLibraryController } from "./features/library/useLibraryController";
 import { usePosterQueue } from "./features/library/usePosterQueue";
 import { openProjectMediaLocation } from "./features/library/libraryGateway";
-import { mergeCurrentSubtitleVersion } from "./features/playback/currentSubtitleVersions";
-import { resolveTranslationTracks, revisionTracks, useTranslationTracks } from "./features/playback/useTranslationTracks";
+import { usePlaybackSubtitles } from "./features/playback/usePlaybackSubtitles";
+import { resolveTranslationTracks, revisionTracks } from "./features/playback/useTranslationTracks";
 import {
   useEpisodeNavigation,
   type EpisodePlaybackContext,
@@ -155,9 +155,6 @@ export default function App() {
     null,
   );
   const [forceProxy, setForceProxy] = useState(false);
-  const [subtitleVersions, setSubtitleVersions] = useState<SubtitleVersion[]>(
-    [],
-  );
   const {
     transcriptionPreparationChoice, setTranscriptionPreparationChoice,
     beginSubtitlePreparation, dismissSubtitleDialog,
@@ -171,6 +168,13 @@ export default function App() {
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastNotice | null>(null);
   usePreferenceNotices(setToast);
+  const activeProjectId = activeProject?.id;
+  const drawerTab = shellController.state.drawerTab;
+  const {
+    read: readSubtitles, replace: setSubtitleVersions, merge, versions: subtitleVersions,
+    original: currentSubtitle, translationTracks, status: subtitleStatus, inventory,
+  } = usePlaybackSubtitles(activeProjectId, drawerTab === "learn" || drawerTab === "understand", setToast);
+  const currentTranslation = translationTracks.current;
   const { localResourcesOpen, pendingResourceAction, openLocalResources, closeLocalResources, requestCapability } =
     useCapabilityPreparation({ isDesktopApp, localResourceStatus, refreshLocalResources, setToast });
   const settingsNavigation = useSettingsNavigation(openLocalResources);
@@ -269,10 +273,7 @@ export default function App() {
           return;
         }
         const preparing = startMediaPreparation(openedProject.id, shouldForceProxy);
-        const subtitles = listSubtitleVersions(openedProject.id, false).then(
-          versions => ({ versions }),
-          (error: unknown) => ({ error }),
-        );
+        void readSubtitles(openedProject.id);
         const result = await preparing;
         if (operationTokenRef.current !== token) {
           window.clearTimeout(preparationTimer);
@@ -282,11 +283,6 @@ export default function App() {
         setActiveProject(openedProject);
         setPreparation(result);
         setScreen("player");
-        void subtitles.then(read => {
-          if (operationTokenRef.current !== token) return;
-          if ("versions" in read) setSubtitleVersions(read.versions);
-          else setToast(userFacingCommandError(read.error, "subtitle"));
-        });
         void refreshLibraryView();
       } catch (error) {
         if (operationTokenRef.current !== token) {
@@ -298,7 +294,7 @@ export default function App() {
         setPreparationError(userFacingCommandError(error, "playback"));
       }
     },
-    [refreshLibraryView, setScreen, startMediaPreparation, resetMediaPreparation],
+    [refreshLibraryView, setScreen, startMediaPreparation, resetMediaPreparation, readSubtitles, setSubtitleVersions],
   );
 
   const prepareAndOpen = useCallback(
@@ -326,7 +322,7 @@ export default function App() {
     setEpisodeContext(null);
     setRemoteUrlDialogOpen(false);
     void refreshLibraryView();
-  }, [openingIntent, refreshLibraryView, setLibrarySection, setScreen]);
+  }, [openingIntent, refreshLibraryView, setLibrarySection, setScreen, setSubtitleVersions]);
 
   const importMediaPathReady = useCallback(
     async (mediaPath: string, isCurrent: IsCurrentOpening) => {
@@ -618,8 +614,8 @@ export default function App() {
 
   const mergeSubtitleVersion = useCallback((version: SubtitleVersion) => {
     if (!isCurrentSession(version.projectId)) return;
-    setSubtitleVersions((current) => mergeCurrentSubtitleVersion(current, version));
-  }, [isCurrentSession]);
+    merge(version);
+  }, [isCurrentSession, merge]);
 
   const handleTranslationCompleted = useCallback(
     async (task: TranslationTask, version?: SubtitleVersion) => {
@@ -634,9 +630,8 @@ export default function App() {
       if (isCurrentSession(task.projectId)) setActiveProject(updatedProject);
       void refreshLibraryView();
     },
-    [isCurrentSession, mergeSubtitleVersion, refreshLibraryView],
+    [isCurrentSession, mergeSubtitleVersion, refreshLibraryView, setSubtitleVersions],
   );
-  const activeProjectId = activeProject?.id;
   const trackTranscription = useCallback((jobId: string) => {
     if (!activeProjectId) return;
     registerTranscription(jobId, activeProjectId);
@@ -678,12 +673,8 @@ export default function App() {
     [isCurrentSession, mergeSubtitleVersion, refreshLibraryView],
   );
 
-  const currentSubtitle =
-    subtitleVersions.find(
-      (version) => version.role === "original" && version.isCurrent,
-    ) ?? null;
-  const translationTracks = useTranslationTracks(activeProjectId, subtitleVersions);
-  const currentTranslation = translationTracks.current;
+  const translationVersions = subtitleVersions.filter(v => v.role === "translation");
+  const translationInventory = inventory.filter(v => v.role === "translation");
   const dropFeedback = useDesktopMediaDrop({
     enabled: isDesktopApp,
     onImportMedia: importMediaPath,
@@ -709,6 +700,8 @@ export default function App() {
         mediaTitle={screen === "library" ? null : activeProject?.title ?? null}
         currentSubtitleCount={currentSubtitle?.segments.length ?? null}
         currentTranslationCount={currentTranslation?.segments.length ?? null}
+        subtitleStatus={subtitleStatus}
+        onRetrySubtitles={() => { if (activeProjectId) void readSubtitles(activeProjectId, translationTracks.language); }}
         currentTranslationLanguage={currentTranslation?.languageCode}
         canReviseSubtitles={Boolean(currentSubtitle)}
         canDeliverSubtitles={Boolean(currentSubtitle || currentTranslation)}
@@ -900,14 +893,9 @@ export default function App() {
         <SubtitleImportDialog
           projectId={activeProject.id}
           streams={preparation.inspection.probe.subtitleStreams}
-          currentVersion={
-            subtitleVersions.find(
-              (version) => version.role === "original" && version.isCurrent,
-            ) ?? null
-          }
-          translationVersions={subtitleVersions.filter(
-            (version) => version.role === "translation",
-          )}
+          currentVersion={currentSubtitle}
+          translationVersions={translationVersions}
+          translationInventory={translationInventory}
           initialPreparationChoice={transcriptionPreparationChoice}
           initialTargetLanguage={currentTranslation?.languageCode}
           onClose={dismissSubtitleDialog}
@@ -952,14 +940,9 @@ export default function App() {
       {translationDialogOpen && activeProject ? (
         <TranslationDialog
           projectId={activeProject.id}
-          sourceVersion={
-            subtitleVersions.find(
-              (version) => version.role === "original" && version.isCurrent,
-            ) ?? null
-          }
-          translationVersions={subtitleVersions.filter(
-            (version) => version.role === "translation",
-          )}
+          sourceVersion={currentSubtitle}
+          translationVersions={translationVersions}
+          translationInventory={translationInventory}
           requestedSegmentIds={translationSegmentIds}
           initialTargetLanguage={currentTranslation?.languageCode}
           onClose={() => {
@@ -986,7 +969,12 @@ export default function App() {
           historyVersions={history}
           historyPagination={pagination}
           onClose={() => setRevisionDialogOpen(false)}
-          onVersionCreated={handleSubtitleVersionCreated}
+          onVersionCreated={async (version, message) => {
+            await handleSubtitleVersionCreated(version, message);
+            if (isCurrentSession(version.projectId) && translationInventory.length) {
+              await readSubtitles(version.projectId, translationTracks.language);
+            }
+          }}
           onRetranslate={(segmentIds) => {
             setRevisionDialogOpen(false);
             setTranslationSegmentIds(segmentIds);

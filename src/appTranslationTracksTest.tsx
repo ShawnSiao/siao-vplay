@@ -19,8 +19,8 @@ export async function verifyTranslationTracks(
   await screen.findByRole("option", { name: "双语 · 한국어" });
   const selector = screen.getByRole("combobox", { name: "字幕显示" });
   fireEvent.change(selector, { target: { value: "bilingual:ko" } });
+  expect(await screen.findByText("原文字幕与한국어翻译已就绪")).toBeInTheDocument();
   expect(selector).toHaveValue("bilingual:ko");
-  expect(screen.getByText("原文字幕与한국어翻译已就绪")).toBeInTheDocument();
   mocks.listSubtitleVersions.mockResolvedValue([chinese, source, korean]);
   fireEvent.click(await command(/修正字幕/));
   expect(await screen.findByRole("textbox", { name: "한국어字幕" })).toHaveValue("내일 만나요.");

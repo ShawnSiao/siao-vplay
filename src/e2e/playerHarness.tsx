@@ -1,7 +1,9 @@
 import { createPlayerSubtitleFixtures } from "./playerSubtitleFixtures";
-import { StrictMode, useState } from "react";
+import { usePlaybackSubtitles } from "../features/playback/usePlaybackSubtitles";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
+import { AppToast } from "../components/AppToast";
 import { PlayerScreen } from "../features/playback/PlayerScreen";
 import { useTranslationTracks } from "../features/playback/useTranslationTracks";
 import { UnderstandingResultView } from "../features/analysis/UnderstandingResultView";
@@ -220,7 +222,17 @@ export function PlayerHarness() {
         segments: translatedSubtitle.segments.map(segment => ({ ...segment, id: "ja-1", text: "記憶の仕組み" })) },
       translatedSubtitle]
     : [translatedSubtitle];
-  const translationTracks = useTranslationTracks(project.id, tracks);
+  const local = useTranslationTracks(project.id, tracks);
+  const lazy = new URLSearchParams(window.location.search).has("lazyTrack");
+  const [notice, setNotice] = useState("");
+  const { read, status, translationTracks: fetched, original } = usePlaybackSubtitles(project.id, false, setNotice);
+  useEffect(() => { if (lazy) void read(project.id); }, [lazy, read]);
+  const translationTracks = lazy ? fetched : local;
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 3000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const episodeState = new URLSearchParams(window.location.search).get("episodeState");
   const pagedEpisodes = new URLSearchParams(window.location.search).has("episodePages");
   const countParam = new URLSearchParams(window.location.search).get("episodeCount");
@@ -284,8 +296,10 @@ export function PlayerHarness() {
       }}
       previewMode
       mediaTitle={project.title}
-      currentSubtitleCount={null}
-      currentTranslationCount={null}
+      subtitleStatus={status}
+      onRetrySubtitles={() => void read(project.id)}
+      currentSubtitleCount={lazy ? original?.segments.length ?? null : null}
+      currentTranslationCount={lazy ? fetched.current?.segments.length ?? null : null}
       currentTranslationLanguage={translationTracks.current?.languageCode}
       canReviseSubtitles={false}
       canDeliverSubtitles={false}
@@ -316,10 +330,11 @@ export function PlayerHarness() {
       onDeliverSubtitles={() => undefined}
       onOpenSettings={() => undefined}
     >
+      {notice && !fetched.pending && <AppToast notice={notice} onDismiss={() => setNotice("")} />}
       <PlayerScreen
         project={project}
         preparation={preparation}
-        currentSubtitle={originalSubtitle}
+        currentSubtitle={lazy ? original : originalSubtitle}
         translationTracks={translationTracks}
         drawerTab={drawerTab}
         contextMenu={contextMenu}

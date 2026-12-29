@@ -20,7 +20,7 @@ import type {
 } from "../types";
 import { Dialog } from "./Dialog";
 import { TranscriptionPanel } from "./TranscriptionPanel";
-import { TranslationDialog } from "./TranslationDialog";
+import { TranslationDialog, type TranslationCatalog } from "./TranslationDialog";
 import {
   SubtitleWorkflowTabs,
   SubtitleCurrentNote,
@@ -38,11 +38,10 @@ type SubtitleSelection =
       stream: SubtitleStream;
     };
 
-type SubtitleImportDialogProps = {
+type SubtitleImportDialogProps = TranslationCatalog & {
   projectId: string;
   streams: SubtitleStream[];
   currentVersion: SubtitleVersion | null;
-  translationVersions: SubtitleVersion[];
   initialTargetLanguage?: string;
   onClose: () => void;
   onImported: (version: SubtitleVersion) => void;
@@ -101,6 +100,7 @@ export function SubtitleImportDialog({
   streams,
   currentVersion,
   translationVersions,
+  translationInventory,
   initialTargetLanguage,
   onClose,
   onImported,
@@ -468,6 +468,7 @@ export function SubtitleImportDialog({
           projectId={projectId}
           sourceVersion={currentVersion}
           translationVersions={translationVersions}
+          translationInventory={translationInventory}
           initialTargetLanguage={initialTargetLanguage}
           onClose={onClose}
           onPrepareOriginal={() => setWorkflow("import")}

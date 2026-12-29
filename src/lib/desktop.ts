@@ -14,7 +14,7 @@ export { prepareExplanationTask, getExplanationTask, listExplanationTasks, readE
 export { prepareLearningTask, getLearningTask, listLearningTasks, readLearningPrompt, importLearningResult, startCodexLearningTask, cancelLearningTask, resumeCodexLearningTask } from "./learningGateway";
 export { getDictionaryEntry, listDictionaryEntries } from "./dictionaryGateway";
 export { prepareTranslationTask, getTranslationTask, listTranslationTasks, readTranslationPrompt, importTranslationResult, startCodexTranslationTask, cancelTranslationTask, resumeCodexTranslationTask } from "./translationGateway";
-export { inspectSubtitleFile, importSubtitleFile, listSubtitleVersions, getSubtitleVersion, listSubtitleVersionMetadata, reviseSubtitleVersion, restoreSubtitleVersion, inspectEmbeddedSubtitle, importEmbeddedSubtitle } from "./subtitleGateway";
+export { inspectSubtitleFile, importSubtitleFile, listSubtitleVersions, getPlaybackSubtitles, getSubtitleVersion, listSubtitleVersionMetadata, reviseSubtitleVersion, restoreSubtitleVersion, inspectEmbeddedSubtitle, importEmbeddedSubtitle } from "./subtitleGateway";
 export { inspectYouTubeUrl, importYouTubeUrl, cancelYouTubeImport, getPublicResolverDisclosure } from "./publicVideoGateway";
 export { getMediaPreparation, cancelMediaPreparation, prepareProjectMedia } from "./mediaPreparationGateway";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";

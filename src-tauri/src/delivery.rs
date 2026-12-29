@@ -172,14 +172,13 @@ pub(crate) fn export_subtitles_owned(
         input.source_version_id.as_deref(),
         "原文字幕版本",
     )?;
-    let translation = optional_version(
+    let mut translation = optional_version(
         store,
         &project.id,
         input.translation_version_id.as_deref(),
         "目标语言字幕版本",
     )?;
     let source = source.as_ref();
-    let translation = translation.as_ref();
     let (cues, source, translation, media_sha256) = match input.mode {
         SubtitleExportMode::Original => {
             let source = require_version(source, "原文字幕版本")?;
@@ -193,7 +192,7 @@ pub(crate) fn export_subtitles_owned(
             )
         }
         SubtitleExportMode::Translation => {
-            let translation = require_version(translation, "目标语言字幕版本")?;
+            let translation = require_version(translation.as_ref(), "目标语言字幕版本")?;
             validate_translation_version(translation)?;
             validate_current_media(&project.media_source.source_sha256, translation)?;
             (
@@ -205,7 +204,7 @@ pub(crate) fn export_subtitles_owned(
         }
         SubtitleExportMode::Bilingual => {
             let source = require_version(source, "原文字幕版本")?;
-            let translation = require_version(translation, "目标语言字幕版本")?;
+            let translation = require_version(translation.as_mut(), "目标语言字幕版本")?;
             validate_source_version(source)?;
             validate_translation_version(translation)?;
             if source.media_sha256 != translation.media_sha256 {
@@ -214,10 +213,11 @@ pub(crate) fn export_subtitles_owned(
                 ));
             }
             validate_current_media(&project.media_source.source_sha256, source)?;
+            subtitles::align_for_bilingual_export(store, source, translation)?;
             (
                 bilingual_cues(source, translation)?,
                 Some(source),
-                Some(translation),
+                Some(&*translation),
                 source.media_sha256.as_str(),
             )
         }
@@ -317,10 +317,10 @@ fn optional_version(
     }
 }
 
-fn require_version<'a>(
-    version: Option<&'a SubtitleVersion>,
+fn require_version<T>(
+    version: Option<T>,
     label: &str,
-) -> Result<&'a SubtitleVersion, DeliveryError> {
+) -> Result<T, DeliveryError> {
     version.ok_or_else(|| DeliveryError::InvalidExport(format!("缺少{label}")))
 }
 

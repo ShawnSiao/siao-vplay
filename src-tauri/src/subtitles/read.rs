@@ -10,9 +10,13 @@ pub(super) const SEGMENT_QUERY: &str =
      WHERE s.version_id = ?1
      ORDER BY s.ordinal, w.ordinal";
 
-fn ordinal(value: i64, column: usize) -> rusqlite::Result<usize> {
+pub(super) fn ordinal(value: i64, column: usize) -> rusqlite::Result<usize> {
     usize::try_from(value).map_err(|error| {
-        rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Integer, Box::new(error))
+        rusqlite::Error::FromSqlConversionFailure(
+            column,
+            rusqlite::types::Type::Integer,
+            Box::new(error),
+        )
     })
 }
 
@@ -93,9 +97,43 @@ fn read_versions(
 ) -> Result<Vec<SubtitleVersion>, SubtitleError> {
     let project = store.get_project(project_id)?;
     let connection = store.connect()?;
+    let snapshot = connection.unchecked_transaction()?;
+    let mut versions = read_bodies(&snapshot, &project.id, selection)?;
+    if matches!(selection, Selection::Current) {
+        align_translations(&snapshot, &mut versions)?;
+    }
+    Ok(versions)
+}
+
+pub(super) fn align_translations(
+    connection: &rusqlite::Connection,
+    versions: &mut [SubtitleVersion],
+) -> Result<(), SubtitleError> {
+    let Some(index) = versions.iter().position(|v| v.role == "original") else {
+        return Ok(());
+    };
+    let (before, rest) = versions.split_at_mut(index);
+    let (source, after) = rest.split_first_mut().unwrap();
+    for translation in before
+        .iter_mut()
+        .chain(after)
+        .filter(|v| v.role == "translation")
+    {
+        if !super::alignment::has_direct_references(source, translation) {
+            super::align_current_translation(connection, &source.id, translation)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn read_bodies(
+    connection: &rusqlite::Connection,
+    project_id: &str,
+    selection: Selection<'_>,
+) -> Result<Vec<SubtitleVersion>, SubtitleError> {
     let query = version_query(selection);
     let mut statement = connection.prepare(&query)?;
-    let mut arguments = vec![project.id.as_str()];
+    let mut arguments = vec![project_id];
     if let Selection::Version(id) = selection {
         arguments.push(id);
     }
@@ -126,7 +164,7 @@ fn read_versions(
     rows.into_iter()
         .map(|row| {
             let preflight = serde_json::from_str(&row.12)?;
-            let segments = load_segments(&connection, &row.0)?;
+            let segments = load_segments(connection, &row.0)?;
             Ok(SubtitleVersion {
                 id: row.0,
                 track_id: row.1,
@@ -154,8 +192,13 @@ fn read_versions(
 pub(super) fn version_query(selection: Selection<'_>) -> String {
     // Both role branches use project indexes before looking up their current versions.
     let prefix = if matches!(selection, Selection::Current) {
-        format!("WITH current_tracks AS MATERIALIZED ({})", include_str!("current_tracks.sql"))
-    } else { String::new() };
+        format!(
+            "WITH current_tracks AS MATERIALIZED ({})",
+            include_str!("current_tracks.sql")
+        )
+    } else {
+        String::new()
+    };
     let source = match selection {
         Selection::Current => {
             "FROM current_tracks t CROSS JOIN subtitle_versions v

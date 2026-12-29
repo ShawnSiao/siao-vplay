@@ -66,7 +66,7 @@ describe("subtitle transcript model", () => {
       });
       const translations = originals.map((item, index) => ({
         ...segment(`translation-${index}`, item.startMs - offset, item.endMs - offset, `译文-${index}`),
-        sourceSegmentId: item.lineageId,
+        sourceSegmentId: item.id,
       })).reverse();
       const source = version("original", originals);
       const target = version("translation", translations);
@@ -111,13 +111,13 @@ describe("subtitle transcript model", () => {
       .toBe("鲍勃：走");
   });
 
-  it("uses source lineage after a whole-track offset without shifting translations to adjacent lines", () => {
+  it("uses verified source references after a whole-track offset without shifting translations to adjacent lines", () => {
     const cues = buildTranscriptCues(version("original", [
       { ...segment("revised-a", 11_000, 12_000, "first"), lineageId: "old-a" },
       { ...segment("revised-b", 21_000, 22_000, "second"), lineageId: "old-b" },
     ]), version("translation", [
-      { ...segment("ta", 1_000, 2_000, "第一句"), sourceSegmentId: "old-a" },
-      { ...segment("tb", 11_000, 12_000, "第二句"), sourceSegmentId: "old-b" },
+      { ...segment("ta", 1_000, 2_000, "第一句"), sourceSegmentId: "revised-a" },
+      { ...segment("tb", 11_000, 12_000, "第二句"), sourceSegmentId: "revised-b" },
     ]));
     expect(cues.map((cue) => [cue.startMs, cue.originalText, cue.translatedText])).toEqual([
       [11_000, "first", "第一句"],
@@ -142,14 +142,14 @@ describe("subtitle transcript model", () => {
     expect(cues.find((cue) => cue.originalSegmentId === "o")?.translatedText).toBeUndefined();
   });
 
-  it("resolves a preserved original lineage after revision", () => {
+  it("does not pair edited text by lineage alone", () => {
     const cues = buildTranscriptCues(version("original", [
       { ...segment("revised", 1_000, 2_000, "edited"), lineageId: "old-original" },
     ]), version("translation", [
       { ...segment("t", 0, 1_000, "译文"), sourceSegmentId: "old-original" },
     ]));
-    expect(cues).toHaveLength(1);
-    expect(cues[0].originalSegmentId).toBe("revised");
+    expect(cues).toHaveLength(2);
+    expect(cues.find(cue => cue.originalSegmentId === "revised")?.translatedText).toBeUndefined();
   });
 
   it("does not attach an imported translation to an earlier overlapping cue", () => {

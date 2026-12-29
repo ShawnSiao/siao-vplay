@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import schema from "../../contracts/subtitle-version.schema.json";
-import { getSubtitleVersion, listSubtitleVersions, reviseSubtitleVersion, restoreSubtitleVersion, importSubtitleFile, importEmbeddedSubtitle } from "./subtitleGateway";
+import { getPlaybackSubtitles, getSubtitleVersion, listSubtitleVersions, reviseSubtitleVersion, restoreSubtitleVersion, importSubtitleFile, importEmbeddedSubtitle } from "./subtitleGateway";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 const body = schema.examples[0];
@@ -59,5 +59,24 @@ it("validates nested word confidence and timestamps", async () => {
   for (const patch of [{ confidence: 2 }, { startMs: Number.MAX_SAFE_INTEGER + 1 }, { endMs: "later" }]) {
     invoke.mockResolvedValue({ ...body, segments: [{ ...body.segments[0], words: [{ ...body.segments[0].words[0], ...patch }] }] });
     await expect(getSubtitleVersion("p", "v")).rejects.toThrow();
+  }
+});
+
+it("requires the exact current source and selected translation matching their inventory", async () => {
+  const translation = { ...body, id: "ja", trackId: "ja", languageCode: "ja", role: "translation" };
+  const meta = [body, translation].map(({ id, trackId, projectId, role, versionNumber, status, sourceLabel,
+    languageCode, createdAtMs, isCurrent, segments }) => ({ id, trackId, projectId, role, versionNumber,
+    status, sourceLabel, languageCode, createdAtMs, isCurrent, segmentCount: segments.length }));
+  invoke.mockResolvedValue([meta, [body, translation]]);
+  await expect(getPlaybackSubtitles("p", "JA")).resolves.toMatchObject({ versions: [body, translation] });
+  invoke.mockResolvedValue([meta, [translation]]);
+  await expect(getPlaybackSubtitles("p", "ja", body.id)).resolves.toMatchObject({ versions: [translation] });
+  expect(invoke).toHaveBeenLastCalledWith("get_playback_subtitles", { projectId: "p", language: "ja", knownOriginalId: body.id });
+  await expect(getPlaybackSubtitles("p", "ja", "other")).rejects.toThrow();
+  for (const response of [[], [meta, [body]], [meta, [body, { ...translation, segments: [] }]],
+    [meta, [body, { ...translation, trackId: "other" }]], [[...meta, meta[1]], [body, translation]],
+    [[meta[0], { ...meta[1], projectId: "other" }], [body, translation]]]) {
+    invoke.mockResolvedValue(response);
+    await expect(getPlaybackSubtitles("p", "ja")).rejects.toThrow();
   }
 });

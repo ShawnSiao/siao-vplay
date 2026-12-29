@@ -41,10 +41,14 @@ import {
   translationValidationCopy,
 } from "./translationPresentation";
 
-type TranslationDialogProps = {
+export type TranslationCatalog = {
+  translationVersions: SubtitleVersion[];
+  translationInventory?: Pick<SubtitleVersion, "id" | "isCurrent" | "languageCode">[];
+};
+
+type TranslationDialogProps = TranslationCatalog & {
   projectId: string;
   sourceVersion: SubtitleVersion | null;
-  translationVersions: SubtitleVersion[];
   requestedSegmentIds?: string[];
   initialTargetLanguage?: string;
   embedded?: boolean;
@@ -70,6 +74,7 @@ export function TranslationDialog({
   projectId,
   sourceVersion,
   translationVersions,
+  translationInventory = translationVersions,
   requestedSegmentIds,
   initialTargetLanguage,
   embedded = false,
@@ -112,12 +117,12 @@ export function TranslationDialog({
 
   const currentTranslation = useMemo(
     () =>
-      translationVersions.find(
+      translationInventory.find(
         (version) =>
           version.isCurrent &&
           version.languageCode.toLowerCase() === targetLanguageCode,
       ) ?? null,
-    [targetLanguageCode, translationVersions],
+    [targetLanguageCode, translationInventory],
   );
   const taskVersion =
     translationVersions.find((version) => version.id === task?.outputVersionId) ??

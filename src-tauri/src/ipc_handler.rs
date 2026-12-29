@@ -133,6 +133,7 @@ pub(crate) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         crate::commands::inspect_subtitle_file,
         crate::commands::import_subtitle_file,
         crate::commands::list_subtitle_versions,
+        crate::subtitles::playback::get_playback_subtitles,
         crate::commands::get_subtitle_version,
         crate::subtitles::metadata::list_subtitle_version_metadata,
         crate::subtitles::metadata_page::list_subtitle_metadata_page,
