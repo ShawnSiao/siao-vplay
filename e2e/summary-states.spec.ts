@@ -5,7 +5,7 @@ import { createSummaryFixtures } from "../src/test-fixtures/summary";
 for (const width of [480, 960, 1440]) {
   for (const state of ["empty", "loading", "failed", "long"] as const) {
     test(`summary ${state} remains readable and reachable at ${width}px`, async ({ page }) => {
-      const { task, summary } = createSummaryFixtures();
+      const { task, summary } = createSummaryFixtures(15_000, "e2e-original");
       task.status = "failed";
       task.errorMessage = "网络连接中断，已完成的片段仍然保留。";
       summary.result.overview = "这是用于验证长段落换行与滚动的测试说明。".repeat(80);

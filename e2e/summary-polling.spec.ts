@@ -5,7 +5,7 @@ import { summaryDispatchFixture } from "../src/test-fixtures/summaryDispatch";
 for (const outcome of ["completed", "cancelled"] as const) test(`summary polling stops after ${outcome} despite an older read`, async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  const { task, summary } = createSummaryFixtures();
+  const { task, summary } = createSummaryFixtures(15_000, "e2e-original");
   await page.addInitScript(({ task, summary, preview }) => {
     const state = window as unknown as { summarySends: unknown[]; polls: number; finish: () => void; __TAURI_INTERNALS__: unknown };
     state.summarySends = [];
@@ -26,7 +26,7 @@ for (const outcome of ["completed", "cancelled"] as const) test(`summary polling
         default: throw new Error(`Unexpected fixture IPC: ${command}`);
       }
     } };
-  }, { task, summary, preview: summaryDispatchFixture() });
+  }, { task, summary, preview: { ...summaryDispatchFixture(), subtitleVersionId: task.subtitleVersionId } });
   await page.setViewportSize({ width: 960, height: 720 });
   await page.clock.install();
   await page.goto("/e2e/player.html?summary=confirm");

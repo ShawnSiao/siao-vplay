@@ -6,7 +6,7 @@ import { summaryDispatchFixture } from "../src/test-fixtures/summaryDispatch";
 test("completed summary read retries without dispatching again", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  const { task, summary } = createSummaryFixtures();
+  const { task, summary } = createSummaryFixtures(15_000, "e2e-original");
   await page.addInitScript(({ task, summary, preview }) => {
     const state = window as unknown as { summarySends: unknown[]; __TAURI_INTERNALS__: unknown };
     state.summarySends = [];
@@ -26,7 +26,7 @@ test("completed summary read retries without dispatching again", async ({ page }
         default: throw new Error(`Unexpected fixture IPC: ${command}`);
       }
     } };
-  }, { task, summary, preview: summaryDispatchFixture() });
+  }, { task, summary, preview: { ...summaryDispatchFixture(), subtitleVersionId: task.subtitleVersionId } });
   await page.setViewportSize({ width: 960, height: 720 });
   await page.goto("/e2e/player.html?summary=confirm");
   await page.getByRole("button", { name: "准备并查看发送清单" }).click();
@@ -41,7 +41,7 @@ test("completed summary read retries without dispatching again", async ({ page }
 
 
 test("invalid export receipt is disclosed without repeating export", async ({ page }) => {
-  const { summary } = createSummaryFixtures();
+  const { summary } = createSummaryFixtures(15_000, "e2e-original");
   await page.addInitScript(({ summary, storage }) => {
     const state = window as unknown as { exports: number; __TAURI_INTERNALS__: unknown };
     state.exports = 0;

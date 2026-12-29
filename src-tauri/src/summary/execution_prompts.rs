@@ -2,13 +2,35 @@ use crate::{store::StoreError, subtitles::SubtitleSegment};
 
 use super::model::{SummaryResult, SummaryTask};
 
+// The local evidence manifest keeps the full segment. Only these fields belong in model input.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PromptCue<'a> {
+    id: &'a str,
+    start_ms: i64,
+    end_ms: i64,
+    text: &'a str,
+}
+
+fn cue_json(material: &[&SubtitleSegment]) -> Result<String, StoreError> {
+    let cues = material
+        .iter()
+        .map(|s| PromptCue {
+            id: &s.id,
+            start_ms: s.start_ms,
+            end_ms: s.end_ms,
+            text: &s.text,
+        })
+        .collect::<Vec<_>>();
+    serde_json::to_string(&cues).map_err(|error| StoreError::Validation(error.to_string()))
+}
+
 pub(crate) fn chunk(
     task: &SummaryTask,
     ordinal: usize,
     material: &[&SubtitleSegment],
 ) -> Result<String, StoreError> {
-    let json = serde_json::to_string(material)
-        .map_err(|error| StoreError::Validation(error.to_string()))?;
+    let json = cue_json(material)?;
     Ok(format!(
         "{}\n\n分析模式：{:?}\n这是第 {} 个字幕分块。前置字幕仅为理解上下文，不计入本块覆盖率。\n\n必须输出 formatVersion=2，coveredChunkOrdinals 只能是 [{}]。不要把字幕逐句改写成列表，也不要生成泛泛的一句话摘要。请保留足够细节供最终长文综合：\n1. speakerNarrative 按讲述顺序写清楚讲者或人物具体说了什么、如何推进论述；\n2. coreConcepts 解释术语含义、作用及相互关系；\n3. principlesOrArchitecture 记录机制步骤、组件职责、数据流或因果关系；\n4. examplesAndScenarios 提取视频中的例子、类比、演示和适用场景；\n5. designTradeoffs 提取限制、取舍、反例和未解决问题；\n6. 每个正文段落应形成完整解释，并引用本块有效字幕 ID。未出现的类别返回空数组，不得编造。\n\n授权字幕 JSON：\n{}",
         task.prompt_snapshot.composed_prompt,
@@ -47,4 +69,63 @@ pub(crate) fn final_synthesis(
 {}"#,
         task.prompt_snapshot.composed_prompt, covered, json
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::subtitles::SubtitleWord;
+
+    #[test]
+    fn summary_prompt_preserves_order_and_evidence_without_word_data() {
+        let text = "Here is how we can make this a little easier";
+        let segments = (0..80)
+            .map(|i| {
+                let start_ms = i as i64 * 3000;
+                SubtitleSegment {
+                    id: format!("00000000-0000-0000-0000-{i:012}"),
+                    lineage_id: "11111111-1111-1111-1111-111111111111".into(),
+                    source_segment_id: None,
+                    ordinal: i,
+                    start_ms,
+                    end_ms: start_ms + 2800,
+                    text: text.into(),
+                    confidence: Some(0.9),
+                    issue_kind: None,
+                    words: text
+                        .split_whitespace()
+                        .enumerate()
+                        .map(|(ordinal, token)| {
+                            let start_ms = start_ms + ordinal as i64 * 280;
+                            SubtitleWord {
+                                ordinal,
+                                start_ms,
+                                end_ms: start_ms + 280,
+                                text: token.into(),
+                                confidence: Some(0.9),
+                            }
+                        })
+                        .collect(),
+                }
+            })
+            .collect::<Vec<_>>();
+        let material = segments.iter().collect::<Vec<_>>();
+        let payload = cue_json(&material).unwrap();
+        let actual: Vec<serde_json::Value> = serde_json::from_str(&payload).unwrap();
+        assert_eq!(actual.len(), segments.len());
+        for (value, s) in actual.iter().zip(&segments) {
+            assert_eq!(
+                *value,
+                serde_json::json!({
+                    "id": s.id, "startMs": s.start_ms, "endMs": s.end_ms, "text": s.text
+                })
+            );
+        }
+        let full = serde_json::to_vec(&material).unwrap().len();
+        println!(
+            "80 cues, 800 words: {full} bytes before, {} bytes after",
+            payload.len()
+        );
+        assert!(payload.len() * 5 < full);
+    }
 }

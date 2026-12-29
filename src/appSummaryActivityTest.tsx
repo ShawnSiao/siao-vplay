@@ -56,8 +56,13 @@ export async function verifySummaryWhileWatchingOtherVideo(
     await screen.findByLabelText("视频画面，单击播放或暂停");
     fireEvent.click(await screen.findByRole("button", { name: "理解" }));
     fireEvent.click(await screen.findByRole("tab", { name: "视频总结" }));
-    if (outcome === "completed") expect(await screen.findByRole("heading", { name: "A 的私有总结正文" })).toBeInTheDocument();
-    else expect(await screen.findByText("A 的总结失败原因")).toBeInTheDocument();
+    if (outcome === "completed") {
+      const results = await screen.findByLabelText("视频总结历史结果");
+      expect(screen.queryByText("A 的私有总结正文")).not.toBeInTheDocument();
+      fireEvent.change(results, { target: { value: fixtures.summary.id } });
+      fireEvent.click(screen.getByRole("button", { name: "确认查看总结" }));
+      expect(await screen.findByRole("heading", { name: "A 的私有总结正文" })).toBeInTheDocument();
+    } else expect(await screen.findByText("A 的总结失败原因")).toBeInTheDocument();
     expect(history).toHaveBeenCalledWith(project.id);
   } finally { read.mockRestore(); history.mockRestore(); tasks.mockRestore(); }
 }

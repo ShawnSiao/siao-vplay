@@ -54,9 +54,9 @@ pub(crate) fn start_or_resume(
     let task = repository.get(task_id)?;
     let project_operation = crate::project_operations::Operation::acquire(store, &task.project_id)?;
     let materials = verified_materials::load(store, &task)?;
-    if repository.translation_is_active()? {
+    if repository.translation_is_active(&task.project_id)? {
         return Err(StoreError::Validation(
-            "存在活动翻译任务，完成或取消翻译后才能启动视频总结".to_owned(),
+            "此视频正在翻译，完成或取消翻译后才能启动视频总结".to_owned(),
         ));
     }
     if !matches!(

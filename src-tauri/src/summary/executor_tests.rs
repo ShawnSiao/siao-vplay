@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn pending_translation_blocks_only_its_own_video() {
+    let f = crate::translation::fixture::TranslationFixture::new();
+    let other_path = f.media_path.with_file_name("other.mp4");
+    fs::write(&other_path, b"other video").unwrap();
+    let other = f.store.create_local_project(crate::domain::CreateLocalProjectInput {
+        media_path: other_path.to_string_lossy().into_owned(),
+        title: None,
+    }).unwrap();
+    let repository = SummaryTaskRepository::new(&f.store);
+    assert!(!repository.translation_is_active(&f.project_id).unwrap());
+    let task = f.prepare_manual();
+    assert!(repository.translation_is_active(&task.project_id).unwrap());
+    assert!(!repository.translation_is_active(&other.id).unwrap());
+}
+
+#[test]
 fn reopening_after_chunk_failure_only_requests_unfinished_chunks() {
     let (_directory, store, task) = super::super::test_support::prepared_summary();
     // Isolated two-chunk fixture using the same authorized sentence in both chunks.

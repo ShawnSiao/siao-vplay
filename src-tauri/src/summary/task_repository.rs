@@ -294,11 +294,11 @@ impl<'a> SummaryTaskRepository<'a> {
         Ok(())
     }
 
-    pub(crate) fn translation_is_active(&self) -> Result<bool, StoreError> {
+    pub(crate) fn translation_is_active(&self, project_id: &str) -> Result<bool, StoreError> {
         Ok(self.store.connect()?.query_row(
-            "SELECT EXISTS(SELECT 1 FROM agent_tasks
-             WHERE status IN ('awaiting_external_result', 'queued', 'running', 'validating'))",
-            [],
+            "SELECT EXISTS(SELECT 1 FROM agent_tasks WHERE project_id = ?1
+             AND status IN ('awaiting_external_result', 'queued', 'running', 'validating'))",
+            [project_id],
             |row| row.get(0),
         )?)
     }

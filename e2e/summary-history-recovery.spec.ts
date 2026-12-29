@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createSummaryFixtures } from "../src/test-fixtures/summary";
 
 test("history retry restores saved summary without starting work or redetecting Codex", async ({ page }) => {
-  const { summary } = createSummaryFixtures();
+  const { summary } = createSummaryFixtures(100_000, "e2e-original");
   await page.addInitScript(summary => {
     const state = window as unknown as { __TAURI_INTERNALS__: unknown; historyReads: number; codexReads: number; sends: number };
     state.historyReads = 0; state.codexReads = 0; state.sends = 0;
@@ -17,6 +17,7 @@ test("history retry restores saved summary without starting work or redetecting 
         return [];
       }
       if (command === "list_video_summaries") return [summary];
+      if (command === "list_analysis_prompt_templates") return [];
       if (["prepare_summary_task", "start_summary_task", "resume_summary_task"].includes(command)) state.sends++;
       throw new Error(`Unexpected fixture IPC: ${command}`);
     } };
@@ -27,6 +28,17 @@ test("history retry restores saved summary without starting work or redetecting 
   await expect(page.getByRole("button", { name: "准备并查看发送清单" })).toHaveCount(0);
   await page.screenshot({ path: "designs/open-source-readiness/summary-history-recovery-960.png" });
   await page.getByRole("button", { name: "重新读取总结记录" }).focus();
+  await page.keyboard.press("Enter");
+  const history = page.getByLabel("视频总结历史结果");
+  await expect(history).toHaveValue("new");
+  await expect(history).toContainText("截至 01:40");
+  await expect(page.getByText(summary.result.title, { exact: true })).toHaveCount(0);
+  await history.selectOption(summary.id);
+  const reveal = page.getByRole("button", { name: "确认查看总结" });
+  await expect(reveal).toBeVisible();
+  await expect(page.getByText(summary.result.title, { exact: true })).toHaveCount(0);
+  await expect(page.getByText(summary.result.overview, { exact: true })).toHaveCount(0);
+  await reveal.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: summary.result.title, exact: true })).toBeVisible();
   expect(await page.evaluate(() => {

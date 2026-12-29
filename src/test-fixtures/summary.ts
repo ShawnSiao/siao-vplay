@@ -1,11 +1,18 @@
 import type { SummaryTask, VideoSummary } from "../features/summary/types";
 
-export function createSummaryFixtures(): { task: SummaryTask; summary: VideoSummary } {
-  const chunks = Array.from({ length: 7 }, (_, ordinal) => ({
+export function createSummaryFixtures(playbackCutoffMs = 1_600_000, subtitleVersionId = "subtitle-1"): { task: SummaryTask; summary: VideoSummary } {
+  const [stateStart, stateEnd, retrievalStart, retrievalEnd] = playbackCutoffMs < 215_000
+    ? [0.2, 0.4, 0.6, 0.8].map(fraction => Math.floor(playbackCutoffMs * fraction))
+    : [194_000, 198_000, 211_000, 215_000];
+  const state = { startMs: stateStart, endMs: stateEnd, subtitleCount: 2 };
+  const retrieval = { startMs: retrievalStart, endMs: retrievalEnd, subtitleCount: 1 };
+  const chunkCount = 7;
+  const boundary = (index: number) => Math.floor(index * playbackCutoffMs / chunkCount);
+  const chunks = Array.from({ length: chunkCount }, (_, ordinal) => ({
     id: `chunk-${ordinal}`,
     ordinal,
-    startMs: ordinal * 240_000,
-    endMs: (ordinal + 1) * 240_000 - 1,
+    startMs: boundary(ordinal),
+    endMs: boundary(ordinal + 1) - 1,
     segmentIds: Array.from({ length: 80 }, (_, index) => `S${ordinal * 80 + index}`),
     contextSegmentIds: ordinal === 0 ? [] : [`S${ordinal * 80 - 2}`, `S${ordinal * 80 - 1}`],
     status: (ordinal < 3 ? "completed" : ordinal === 3 ? "running" : "prepared") as SummaryTask["chunks"][number]["status"],
@@ -15,7 +22,7 @@ export function createSummaryFixtures(): { task: SummaryTask; summary: VideoSumm
     id: "summary-task-1",
     projectId: "project-1",
     scope: "current_progress",
-    playbackCutoffMs: 1_600_000,
+    playbackCutoffMs,
     analysisMode: "science_technology",
     executionKind: "codex",
     promptSnapshot: {
@@ -30,7 +37,7 @@ export function createSummaryFixtures(): { task: SummaryTask; summary: VideoSumm
       composedPrompt: "受控总结提示词",
       sha256: "a".repeat(64),
     },
-    subtitleVersionId: "subtitle-1",
+    subtitleVersionId,
     materialManifestSha256: "b".repeat(64),
     visualMaterialAuthorized: true,
     spoilerConfirmed: false,
@@ -71,17 +78,17 @@ export function createSummaryFixtures(): { task: SummaryTask; summary: VideoSumm
       speakerNarrative: [{
         title: "从上下文限制讲到外部记忆",
         body: "讲者先区分即时状态与跨会话保存，再说明检索结果如何重新进入当前上下文，论述重点从保存信息逐步转向选择和取回信息。",
-        evidence: [{ kind: "video_statement", claim: "讲述顺序由状态传递进入外部检索。", subtitleIds: ["S128"], frameTimestampsMs: [], citations: [{ startMs: 194_000, endMs: 198_000, subtitleCount: 2, excerpt: "讲者从状态传递转向外部记忆。" }] }],
+        evidence: [{ kind: "video_statement", claim: "讲述顺序由状态传递进入外部检索。", subtitleIds: ["S128"], frameTimestampsMs: [], citations: [{ ...state, excerpt: "讲者从状态传递转向外部记忆。" }] }],
       }],
       timeline: [{
         title: "状态在层间传递",
         body: "讲者先说明上下文如何压缩成下一层可使用的状态。",
-        evidence: [{ kind: "video_statement", claim: "讲者明确描述了层间状态转换。", subtitleIds: ["S128"], frameTimestampsMs: [194_000], citations: [{ startMs: 194_000, endMs: 198_000, subtitleCount: 2, excerpt: "层间状态转换。" }] }],
+        evidence: [{ kind: "video_statement", claim: "讲者明确描述了层间状态转换。", subtitleIds: ["S128"], frameTimestampsMs: [stateStart], citations: [{ ...state, excerpt: "层间状态转换。" }] }],
       }],
       coreConcepts: [{
         title: "外部记忆",
         body: "可持久化信息会在需要时检索并重新加入上下文。",
-        evidence: [{ kind: "subtitle_or_frame", claim: "字幕和流程图同时出现检索路径。", subtitleIds: ["S134"], frameTimestampsMs: [211_000], citations: [{ startMs: 211_000, endMs: 215_000, subtitleCount: 1, excerpt: "检索路径。" }] }],
+        evidence: [{ kind: "subtitle_or_frame", claim: "字幕和流程图同时出现检索路径。", subtitleIds: ["S134"], frameTimestampsMs: [retrievalStart], citations: [{ ...retrieval, excerpt: "检索路径。" }] }],
       }],
       principlesOrArchitecture: [{
         title: "即时推理与跨会话保存",
@@ -91,7 +98,7 @@ export function createSummaryFixtures(): { task: SummaryTask; summary: VideoSumm
       examplesAndScenarios: [{
         title: "跨会话助手",
         body: "视频用跨会话助手说明外部记忆的用途：系统在新会话中检索先前偏好，并只把当前问题相关的内容重新加入上下文。",
-        evidence: [{ kind: "video_statement", claim: "讲者给出跨会话检索示例。", subtitleIds: ["S134"], frameTimestampsMs: [], citations: [{ startMs: 211_000, endMs: 215_000, subtitleCount: 1, excerpt: "新会话会取回相关偏好。" }] }],
+        evidence: [{ kind: "video_statement", claim: "讲者给出跨会话检索示例。", subtitleIds: ["S134"], frameTimestampsMs: [], citations: [{ ...retrieval, excerpt: "新会话会取回相关偏好。" }] }],
       }],
       designTradeoffs: [{
         title: "保留细节与控制噪声",

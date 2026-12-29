@@ -146,6 +146,110 @@ describe("VideoSummaryPanel", () => {
     expect(await screen.findByRole("button", { name: "准备并查看发送清单" })).toBeEnabled();
   });
 
+  const historyProps = { projectId: "project-1", playbackCutoffMs: 15_000, durationMs: 120_000,
+    sourceVersion: { id: "subtitle-1" } as SubtitleVersion, translationVersion: null, onPrepareSubtitles: vi.fn() };
+
+  it("restores only the newest eligible result and never exposes future or other-version titles", async () => {
+    const { summary } = createSummaryFixtures(100_000);
+    const { summary: eligible } = createSummaryFixtures(15_000);
+    const past = { ...eligible, id: "past", result: { ...eligible.result, title: "范围内", overview: "早期内容" } };
+    const other = { ...past, id: "other", subtitleVersionId: "old", result: { ...past.result, title: "旧版标题" } };
+    const { summary: earlier } = createSummaryFixtures(10_000);
+    const older = { ...earlier, id: "older", result: { ...earlier.result, title: "更早" } };
+    gateway.listVideoSummaries.mockResolvedValue([summary, other, past, older]);
+    const { rerender } = render(<VideoSummaryPanel {...historyProps} />);
+    expect(await screen.findByRole("heading", { name: past.result.title })).toBeInTheDocument();
+    expect(screen.queryByText(summary.result.title)).not.toBeInTheDocument();
+    expect(screen.queryByText(summary.result.overview)).not.toBeInTheDocument();
+    expect(screen.queryByText(other.result.title)).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /01:40.*后续/ })).toBeInTheDocument();
+    rerender(<VideoSummaryPanel {...historyProps} playbackCutoffMs={14_999} />);
+    expect(screen.queryByText(past.result.title)).not.toBeInTheDocument();
+    expect(screen.queryByText(past.result.overview)).not.toBeInTheDocument();
+    rerender(<VideoSummaryPanel {...historyProps} sourceVersion={{ id: "new" } as SubtitleVersion} />);
+    expect(screen.queryByText(past.result.title)).not.toBeInTheDocument();
+    expect(screen.queryByText(past.result.overview)).not.toBeInTheDocument();
+    expect(gateway.listVideoSummaries).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not treat a version confirmation as spoiler consent after rewinding", async () => {
+    const { summary } = createSummaryFixtures(15_000, "old");
+    gateway.listVideoSummaries.mockResolvedValue([summary]);
+    const { rerender } = render(<VideoSummaryPanel {...historyProps} />);
+    const history = await screen.findByLabelText("视频总结历史结果");
+    fireEvent.change(history, { target: { value: summary.id } });
+    expect(screen.getByRole("option", { name: "截至 00:15 · 其他字幕版本" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "确认查看总结" }));
+    expect(screen.getByRole("heading", { name: summary.result.title })).toBeInTheDocument();
+    rerender(<VideoSummaryPanel {...historyProps} playbackCutoffMs={14_999} />);
+    expect(screen.queryByText(summary.result.title)).not.toBeInTheDocument();
+    expect(screen.queryByText(summary.result.overview)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /保存.*Markdown/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /可能含后续内容/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "确认查看总结" }));
+    expect(screen.getByRole("heading", { name: summary.result.title })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /保存.*Markdown/ })).toBeInTheDocument();
+  });
+
+  it("requires explicit viewing for a full-video history and scopes that grant to one result", async () => {
+    const { summary } = createSummaryFixtures();
+    const full = { ...summary, scope: "full_video", playbackCutoffMs: null };
+    gateway.listVideoSummaries.mockResolvedValue([full, { ...full, id: "another" }]);
+    render(<VideoSummaryPanel {...historyProps} />);
+    const select = await screen.findByLabelText("视频总结历史结果");
+    expect(select).toHaveValue("new");
+    fireEvent.change(select, { target: { value: full.id } });
+    expect(screen.queryByText(summary.result.title)).not.toBeInTheDocument();
+    expect(screen.queryByText(summary.result.overview)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "确认查看总结" }));
+    expect(screen.getByRole("heading", { name: summary.result.title })).toBeInTheDocument();
+    fireEvent.change(select, { target: { value: "another" } });
+    expect(screen.queryByText(summary.result.title)).not.toBeInTheDocument();
+    expect(gateway.prepareSummaryTask).not.toHaveBeenCalled();
+    expect(gateway.startSummaryTask).not.toHaveBeenCalled();
+  });
+
+  it("protects an unread completed summary if playback was rewound before completion", async () => {
+    const { task, summary } = createSummaryFixtures();
+    gateway.startSummaryTask.mockResolvedValue({ ...task, status: "completed", outputSummaryId: summary.id });
+    gateway.getVideoSummary.mockResolvedValue(summary);
+    const { rerender } = render(<VideoSummaryPanel {...historyProps} playbackCutoffMs={1_600_000} />);
+    fireEvent.click(await screen.findByRole("button", { name: "准备并查看发送清单" }));
+    rerender(<VideoSummaryPanel {...historyProps} />);
+    fireEvent.click(await screen.findByRole("button", { name: "确认发送并开始" }));
+    expect(await screen.findByRole("button", { name: "确认查看总结" })).toBeInTheDocument();
+    expect(screen.queryByText(summary.result.title)).not.toBeInTheDocument();
+    expect(screen.queryByText(summary.result.overview)).not.toBeInTheDocument();
+  });
+
+  it("shows an explicitly confirmed full-video result without asking again", async () => {
+    const { task, summary } = createSummaryFixtures();
+    const full = { scope: "full_video", playbackCutoffMs: null };
+    gateway.prepareSummaryTask.mockResolvedValue({ ...task, ...full, status: "prepared", spoilerConfirmed: true });
+    gateway.previewSummaryDispatch.mockResolvedValue({ taskId: task.id, ...full, frames: [], receiver: "Codex" });
+    gateway.startSummaryTask.mockResolvedValue({ ...task, ...full, status: "completed", outputSummaryId: summary.id });
+    gateway.getVideoSummary.mockResolvedValue({ ...summary, ...full });
+    render(<VideoSummaryPanel {...historyProps} />);
+    fireEvent.click(await screen.findByRole("radio", { name: /完整视频/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /确认分析完整视频/ }));
+    fireEvent.click(screen.getByRole("button", { name: "准备并查看发送清单" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认发送并开始" }));
+    expect(await screen.findByRole("heading", { name: summary.result.title })).toBeInTheDocument();
+    expect(gateway.prepareSummaryTask).toHaveBeenCalledWith(expect.objectContaining({ ...full, spoilerConfirmed: true }));
+  });
+
+  it("checks the playback point when pending history actually arrives", async () => {
+    const { summary } = createSummaryFixtures();
+    let resolveHistory!: (items: typeof summary[]) => void;
+    gateway.listVideoSummaries.mockReturnValueOnce(new Promise(resolve => { resolveHistory = resolve; }));
+    const { rerender } = render(<VideoSummaryPanel {...historyProps} playbackCutoffMs={1_600_000} />);
+    rerender(<VideoSummaryPanel {...historyProps} />);
+    await act(async () => resolveHistory([summary]));
+    expect(screen.getByLabelText("视频总结历史结果")).toHaveValue("new");
+    expect(screen.queryByText(summary.result.title)).not.toBeInTheDocument();
+    expect(gateway.listVideoSummaries).toHaveBeenCalledTimes(1);
+  });
+
   it("retains prepared materials when starting fails and can retry without preparing again", async () => {
     gateway.startSummaryTask.mockRejectedValueOnce(new Error("暂时不能启动"));
     const { task } = createSummaryFixtures();
@@ -219,7 +323,7 @@ it("shows uncertain export status without success or automatic repeat export", a
   gateway.listVideoSummaries.mockResolvedValue([summary]);
   gateway.chooseSummaryExportDirectory.mockResolvedValue("W:/reports");
   gateway.exportVideoSummary.mockReset().mockRejectedValue(new Error("报告导出已返回，但保存结果尚未确认。请先检查所选目录，避免重复导出。"));
-  render(<VideoSummaryPanel projectId="project-1" playbackCutoffMs={1_000} durationMs={5_000}
+  render(<VideoSummaryPanel projectId="project-1" playbackCutoffMs={1_600_000} durationMs={5_200_000}
     sourceVersion={{ id: "subtitle-1" } as SubtitleVersion} translationVersion={null} onPrepareSubtitles={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: "保存 Markdown 报告" }));
   expect(await screen.findByText(/保存结果尚未确认/)).toBeInTheDocument();
