@@ -1,3 +1,4 @@
+import { revisionTrack as track } from "../../test/revisionTrack";
 import { subtitleMetadata } from "./subtitleMetadata";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,10 +7,6 @@ import type { Project, SubtitleVersion } from "../../types";
 const revise = vi.hoisted(() => vi.fn());
 const restore = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/desktop", () => ({ reviseSubtitleVersion: revise, restoreSubtitleVersion: restore, commandError: (error: Error) => error }));
-function track(role: "original" | "translation"): SubtitleVersion {
-  return { id: role, role, isCurrent: true, projectId: "p", trackId: role, versionNumber: 1, languageCode: role === "original" ? "en" : "zh-cn",
-    segments: [1, 2].map((n) => ({ id: `${role}-${n}`, lineageId: `${role}-${n}`, text: `${role} ${n}`, ordinal: n, startMs: n * 1_000, endMs: n * 1_000 + 500, issueKind: null })) } as SubtitleVersion;
-}
 function setup() {
   const onClose = vi.fn(); const onVersionCreated = vi.fn().mockResolvedValue(undefined);
   render(<SubtitleRevisionDialog project={{ id: "p", revision: 1, playbackState: { positionMs: 0 } } as Project}

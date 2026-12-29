@@ -1,5 +1,6 @@
 import { subtitleMetadata, type SubtitleVersionMetadata } from "./subtitleMetadata";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { translationTrackLabel } from "../../config/translationLanguages";
 import { commandError, restoreSubtitleVersion, reviseSubtitleVersion } from "../../lib/desktop";
 import type { Project, SubtitleSegment, SubtitleVersion } from "../../types";
 import type { HistoryPagination } from "./useSubtitleHistoryPages";
@@ -24,21 +25,18 @@ function segmentNearPlayback(
   version: SubtitleVersion | null,
   positionMs: number,
 ): SubtitleSegment | null {
-  if (!version) {
-    return null;
+  if (!version) return null;
+  let previous: SubtitleSegment | null = null;
+  for (const segment of version.segments) {
+    if (segment.startMs > positionMs) continue;
+    if (positionMs < segment.endMs) return segment;
+    if (!previous || previous.startMs < segment.startMs) previous = segment;
   }
-  return (
-    version.segments.find(
-      (segment) =>
-        segment.startMs <= positionMs && segment.endMs >= positionMs,
-    ) ??
-    version.segments[0] ??
-    null
-  );
+  return previous ?? version.segments[0] ?? null;
 }
 
 export function useSubtitleRevisionController({ project, versions, historyVersions = [], onClose, onVersionCreated }: SubtitleRevisionDialogProps) {
-  const [workingVersions, setWorkingVersions] = useState(versions.filter((item) => item.isCurrent));
+  const [workingVersions, setWorkingVersions] = useState(() => versions.filter((item) => item.isCurrent));
   const [historyRecords, setHistoryRecords] = useState(() => new Map(versions.map(item => [item.id, subtitleMetadata(item)])));
   const [expectedRevision, setExpectedRevision] = useState(project.revision);
   const currentOriginal =
@@ -48,19 +46,10 @@ export function useSubtitleRevisionController({ project, versions, historyVersio
     workingVersions.find(
       (version) => version.role === "translation" && version.isCurrent,
     ) ?? null;
-  const initialRole: TrackRole = currentTranslation
-    ? "translation"
-    : "original";
-  const initialVersion =
-    initialRole === "translation" ? currentTranslation : currentOriginal;
-  const initialSegment = segmentNearPlayback(
-    initialVersion,
-    project.playbackState.positionMs,
-  );
-  const [role, setRole] = useState<TrackRole>(initialRole);
+  const [role, setRole] = useState<TrackRole>(currentTranslation ? "translation" : "original");
   const [mode, setMode] = useState<RevisionMode>("segments");
-  const [activeSegmentId, setActiveSegmentId] = useState<string | null>(
-    initialSegment?.id ?? null,
+  const [activeSegment, setActiveSegment] = useState(() =>
+    segmentNearPlayback(currentTranslation ?? currentOriginal, project.playbackState.positionMs),
   );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
@@ -75,17 +64,20 @@ export function useSubtitleRevisionController({ project, versions, historyVersio
 
   const currentVersion =
     role === "original" ? currentOriginal : currentTranslation;
-  const activeSegment =
-    currentVersion?.segments.find(
-      (segment) => segment.id === activeSegmentId,
-    ) ?? null;
+  const trackLabel = role === "translation" && currentTranslation
+    ? translationTrackLabel(currentTranslation.languageCode) : "原文字幕";
   const draftKey = activeSegment ? `${role}:${activeSegment.lineageId}` : "";
   const text = drafts[draftKey]?.text ?? activeSegment?.text ?? "";
   const issueKind = drafts[draftKey]?.issueKind ?? activeSegment?.issueKind ?? "none";
   const setText = (value: string) => setDrafts((current) => ({ ...current, [draftKey]: { text: value, issueKind } }));
   const setIssueKind = (value: Edit["issueKind"]) => setDrafts((current) => ({ ...current, [draftKey]: { text, issueKind: value } }));
-  const currentSegments = useMemo(() => new Map<string, SubtitleSegment>(workingVersions.filter((v) => v.isCurrent)
-    .flatMap((v) => v.segments.map((s) => [`${v.role}:${s.lineageId}`, s] as const))), [workingVersions]);
+  const currentSegments = useMemo(() => {
+    const segments = new Map<string, SubtitleSegment>();
+    for (const version of workingVersions) {
+      for (const segment of version.segments) segments.set(`${version.role}:${segment.lineageId}`, segment);
+    }
+    return segments;
+  }, [workingVersions]);
   const dirtyKeys = Object.entries(drafts).filter(([key, edit]) => {
     const source = currentSegments.get(key);
     return !source || edit.text !== source.text || edit.issueKind !== (source.issueKind ?? "none");
@@ -98,15 +90,12 @@ export function useSubtitleRevisionController({ project, versions, historyVersio
     return true;
   };
   const query = search.trim().toLocaleLowerCase();
-  const filteredSegments = currentVersion
-    ? query
-      ? currentVersion.segments.filter(
-          (segment) =>
-            segment.text.toLocaleLowerCase().includes(query) ||
-            String(segment.ordinal).includes(query),
-        )
-      : currentVersion.segments
-    : [];
+  const filteredSegments = useMemo(() => {
+    const segments = currentVersion?.segments ?? [];
+    if (!query) return segments;
+    return segments.filter((segment) =>
+      segment.text.toLocaleLowerCase().includes(query) || String(segment.ordinal).includes(query));
+  }, [currentVersion, query]);
   const history = currentVersion
     ? Array.from(new Map([...historyVersions.map(item => [item.id, item] as const), ...historyRecords]).values())
         .filter(
@@ -123,14 +112,12 @@ export function useSubtitleRevisionController({ project, versions, historyVersio
     }
     const nextVersion =
       nextRole === "original" ? currentOriginal : currentTranslation;
-    const nextSegment = segmentNearPlayback(
-      nextVersion,
-      project.playbackState.positionMs,
-    );
+    const paired = nextRole === role ? activeSegment : nextVersion?.segments.find((item) =>
+      nextRole === "original" ? item.id === activeSegment?.sourceSegmentId : item.sourceSegmentId === activeSegment?.id);
+    const nextSegment = paired ?? segmentNearPlayback(nextVersion, activeSegment?.startMs ?? project.playbackState.positionMs);
     setRole(nextRole);
     setMode("segments");
-    setActiveSegmentId(nextSegment?.id ?? null);
-    setSelectedIds(new Set());
+    setActiveSegment(nextSegment);
     setSearch("");
     setNotice(null);
     setError(null);
@@ -141,8 +128,11 @@ export function useSubtitleRevisionController({ project, versions, historyVersio
     setWorkingVersions((current) => [version, ...current.filter((item) => item.trackId !== version.trackId)]);
     setExpectedRevision(version.projectRevision);
     const selected = version.segments.find((item) => item.lineageId === activeSegment?.lineageId) ?? version.segments[0];
-    setActiveSegmentId(selected?.id ?? null);
-    setSelectedIds(new Set());
+    setActiveSegment(selected ?? null);
+    if (version.role === "original" && currentOriginal && selectedIds.size) {
+      const lineages = new Set(currentOriginal.segments.filter(item => selectedIds.has(item.id)).map(item => item.lineageId));
+      setSelectedIds(new Set(version.segments.filter(item => lineages.has(item.lineageId)).map(item => item.id)));
+    }
     setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !clearKeys.includes(key))));
     setNotice(`已保存为版本 ${version.versionNumber}，可以继续修正。`);
     try { await onVersionCreated(version, message); }
@@ -208,7 +198,7 @@ export function useSubtitleRevisionController({ project, versions, historyVersio
       ],
       null,
       0,
-      `已保存${role === "original" ? "原文" : "中文"}字幕修正。`,
+      `已保存${trackLabel}修正。`,
     );
   };
 
@@ -224,7 +214,7 @@ export function useSubtitleRevisionController({ project, versions, historyVersio
       [],
       { findText: findText.trim(), replaceText },
       0,
-      `已完成${role === "original" ? "原文" : "中文"}字幕全局替换。`,
+      `已完成${trackLabel}全局替换。`,
     );
   };
 
@@ -269,7 +259,7 @@ export function useSubtitleRevisionController({ project, versions, historyVersio
     }
   };
 
-  const toggleSelected = (segmentId: string) => {
+  const toggleSelected = useCallback((segmentId: string) => {
     setSelectedIds((current) => {
       const next = new Set(current);
       if (next.has(segmentId)) {
@@ -279,14 +269,14 @@ export function useSubtitleRevisionController({ project, versions, historyVersio
       }
       return next;
     });
-  };
+  }, []);
 
-  const selectSegment = (segment: SubtitleSegment) => {
+  const selectSegment = useCallback((segment: SubtitleSegment) => {
     if (busy) return;
-    setActiveSegmentId(segment.id);
+    setActiveSegment(segment);
     setNotice(null);
     setError(null);
-  };
+  }, [busy]);
 
-  return { requestClose, dirty, role, mode, activeSegmentId, selectedIds, search, text, issueKind, findText, replaceText, offsetSeconds, busy, notice, error, currentOriginal, currentTranslation, currentVersion, filteredSegments, history, activeSegment, changeRole, setMode, setSearch, setNotice, setError, toggleSelected, selectSegment, saveSegment, replaceAcrossTrack, shiftTrack, restoreHistory, setText, setIssueKind, setFindText, setReplaceText, setOffsetSeconds };
+  return { requestClose, dirty, role, mode, selectedIds, search, text, issueKind, findText, replaceText, offsetSeconds, busy, notice, error, currentOriginal, currentTranslation, currentVersion, filteredSegments, history, activeSegment, changeRole, setMode, setSearch, setNotice, setError, toggleSelected, selectSegment, saveSegment, replaceAcrossTrack, shiftTrack, restoreHistory, setText, setIssueKind, setFindText, setReplaceText, setOffsetSeconds };
 }

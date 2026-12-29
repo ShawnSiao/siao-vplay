@@ -9,7 +9,6 @@
 .revision-workspace-paged-history .revision-mode-panel,
 .revision-workspace-paged-history .revision-history { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .revision-workspace-paged-history .revision-history-list { flex: 1; min-height: 84px; max-height: none; }
-.revision-workspace-paged-history > p[role="status"] { margin: 0; }
 @media (max-height: 700px) {
   .dialog:has(.revision-workspace-paged-history) { padding: 18px; gap: 12px; }
   .revision-workspace-paged-history { gap: 6px; }

@@ -4354,7 +4354,6 @@ h3 {
 .revision-segment-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.85fr);
-  min-height: 430px;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
@@ -4546,7 +4545,6 @@ h3 {
   line-height: 1.65;
 }
 
-.revision-boundary-copy,
 .revision-single-panel > p {
   margin: 0 !important;
   color: var(--text-muted);

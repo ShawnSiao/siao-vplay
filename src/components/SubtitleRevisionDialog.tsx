@@ -1,47 +1,19 @@
-import type { SubtitleSegment } from "../types";
+import { formatTranscriptTime } from "../features/playback/subtitleTranscriptModel";
+import { RevisionSegmentList } from "../features/subtitle-revision/RevisionSegmentList";
+import { issueOptions } from "../features/subtitle-revision/revisionViewPolicy";
 import { translationLanguageLabel } from "../config/translationLanguages";
 import { Dialog } from "./Dialog";
 import { SubtitleHistoryPager } from "../features/subtitle-revision/SubtitleHistoryPager";
 import { useTabNavigation } from "./useTabNavigation";
 import { useSubtitleRevisionController, type SubtitleRevisionDialogProps } from "../features/subtitle-revision/useSubtitleRevisionController";
 
-const issueOptions = [
-  ["none", "没有问题"],
-  ["incorrect", "明显错误"],
-  ["duplicate", "疑似重复"],
-  ["missing", "疑似缺失"],
-] as const;
-
-function formatTime(milliseconds: number): string {
-  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1_000));
-  const hours = Math.floor(totalSeconds / 3_600);
-  const minutes = Math.floor((totalSeconds % 3_600) / 60);
-  const seconds = totalSeconds % 60;
-  return hours > 0
-    ? `${hours.toString().padStart(2, "0")}:${minutes
-        .toString()
-        .padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`
-    : `${minutes.toString().padStart(2, "0")}:${seconds
-        .toString()
-        .padStart(2, "0")}`;
-}
-
-function issueLabel(issueKind: SubtitleSegment["issueKind"]): string | null {
-  if (issueKind === "incorrect") {
-    return "明显错误";
-  }
-  if (issueKind === "duplicate") {
-    return "疑似重复";
-  }
-  if (issueKind === "missing") {
-    return "疑似缺失";
-  }
-  return null;
+function cueTime(ms: number) {
+  return `${formatTranscriptTime(ms)}.${String(ms % 1_000).padStart(3, "0")}`;
 }
 
 export function SubtitleRevisionDialog(props: SubtitleRevisionDialogProps) {
   const { onRetranslate } = props;
-  const { requestClose, dirty, role, mode, activeSegmentId, selectedIds, search, text, issueKind, findText, replaceText, offsetSeconds, busy, notice, error, currentOriginal, currentTranslation, currentVersion, filteredSegments, history, activeSegment, changeRole, setMode, setSearch, setNotice, setError, toggleSelected, selectSegment, saveSegment, replaceAcrossTrack, shiftTrack, restoreHistory, setText, setIssueKind, setFindText, setReplaceText, setOffsetSeconds } = useSubtitleRevisionController(props);
+  const { requestClose, dirty, role, mode, selectedIds, search, text, issueKind, findText, replaceText, offsetSeconds, busy, notice, error, currentOriginal, currentTranslation, currentVersion, filteredSegments, history, activeSegment, changeRole, setMode, setSearch, setNotice, setError, toggleSelected, selectSegment, saveSegment, replaceAcrossTrack, shiftTrack, restoreHistory, setText, setIssueKind, setFindText, setReplaceText, setOffsetSeconds } = useSubtitleRevisionController(props);
   const tabs = useTabNavigation(role, changeRole);
   const translationLabel = currentTranslation ? translationLanguageLabel(currentTranslation.languageCode) : "译文";
   const modeTabs = useTabNavigation(mode, (value) => {
@@ -52,16 +24,19 @@ export function SubtitleRevisionDialog(props: SubtitleRevisionDialogProps) {
   return (
     <Dialog
       title="轻量字幕修正"
-      eyebrow="每次保存都创建新版本 · 不进入剪辑时间轴"
       onClose={requestClose}
       actions={
-        <button className="button quiet" type="button" disabled={busy} onClick={requestClose}>
-          返回观看
-        </button>
+        <>
+          <span className="revision-save-status" role="status">
+            {dirty ? "有未保存的修改。切句或切轨会保留草稿。" : notice}
+          </span>
+          <button className="button quiet" type="button" disabled={busy} onClick={requestClose}>
+            返回观看
+          </button>
+        </>
       }
     >
       <fieldset className={`revision-workspace${mode === "history" && props.historyPagination ? " revision-workspace-paged-history" : ""}`} disabled={busy} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-        {dirty ? <p role="status">有未保存的修改；切句或切轨会保留草稿。</p> : null}
         <div className="revision-track-switch" {...tabs.listProps} aria-label="字幕轨">
           <button
             className={role === "original" ? "active" : ""}
@@ -128,38 +103,15 @@ export function SubtitleRevisionDialog(props: SubtitleRevisionDialogProps) {
                   placeholder="输入台词或序号"
                 />
               </label>
-              <div className="revision-segment-list">
-                {filteredSegments.map((segment) => {
-                  const marker = issueLabel(segment.issueKind);
-                  return (
-                    <div
-                      className={
-                        segment.id === activeSegmentId ? "active" : ""
-                      }
-                      key={segment.id}
-                    >
-                      {role === "original" ? (
-                        <input
-                          type="checkbox"
-                          aria-label={`选择第 ${segment.ordinal} 条字幕重译`}
-                          checked={selectedIds.has(segment.id)}
-                          onChange={() => toggleSelected(segment.id)}
-                        />
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={() => selectSegment(segment)}
-                      >
-                        <span>
-                          {segment.ordinal} · {formatTime(segment.startMs)}
-                        </span>
-                        <strong>{segment.text}</strong>
-                      </button>
-                      {marker ? <em>{marker}</em> : null}
-                    </div>
-                  );
-                })}
-              </div>
+              <RevisionSegmentList
+                key={`${currentVersion.id}:${search.trim()}`}
+                segments={filteredSegments}
+                searching={Boolean(search.trim())}
+                activeSegment={activeSegment}
+                selectedIds={selectedIds}
+                onToggle={role === "original" ? toggleSelected : undefined}
+                onSelect={selectSegment}
+              />
               {role === "original" ? (
                 <div className="revision-retranslate-bar">
                   <span>
@@ -187,8 +139,7 @@ export function SubtitleRevisionDialog(props: SubtitleRevisionDialogProps) {
                   <div className="revision-editor-heading">
                     <span>第 {activeSegment.ordinal} 条</span>
                     <strong>
-                      {formatTime(activeSegment.startMs)}–
-                      {formatTime(activeSegment.endMs)}
+                      {cueTime(activeSegment.startMs)}–{cueTime(activeSegment.endMs)}
                     </strong>
                   </div>
                   <label className="field">
@@ -218,9 +169,6 @@ export function SubtitleRevisionDialog(props: SubtitleRevisionDialogProps) {
                       ))}
                     </select>
                   </label>
-                  <p className="revision-boundary-copy">
-                    这里只修改文本和问题标记，不拆分、合并或拖动单条时间轴。
-                  </p>
                   <button
                     className="button primary revision-primary-action"
                     type="button"
@@ -345,11 +293,6 @@ export function SubtitleRevisionDialog(props: SubtitleRevisionDialogProps) {
         )}
 
         </div>
-        {notice ? (
-          <p className="translation-inline-notice" role="status">
-            {notice}
-          </p>
-        ) : null}
         {error ? (
           <div className="notice danger translation-error" role="alert">
             <strong>字幕修正提示</strong>
