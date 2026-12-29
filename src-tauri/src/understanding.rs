@@ -1,7 +1,6 @@
 mod contract;
 pub use contract::{ExplanationFrame, ExplanationTask, Explanation, ExplanationApplication};
 use std::{
-    collections::BTreeMap,
     fs,
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
@@ -23,7 +22,7 @@ use crate::{
     ai::AiTaskExecutionInfo,
     media::{self, MediaError, MediaProbe},
     store::{ProjectStore, StoreError},
-    subtitles::{self, SubtitleError, SubtitleSegment, SubtitleVersion},
+    subtitles::{SubtitleError, materials},
     summary::{AnalysisTaskType, PromptSelection, PromptSnapshot, PromptTemplateRepository},
     understanding_v2::{self, ExplanationMaterialSummary},
 };
@@ -211,56 +210,31 @@ where
             baseline.duration_ms
         )));
     }
-    let versions = subtitles::list_current_subtitle_versions(store, &project.id)?;
-    let source = versions
-        .iter()
-        .find(|version| version.role == "original" && version.is_current)
-        .cloned()
-        .ok_or(UnderstandingError::MissingOriginalSubtitle)?;
+    let scope = materials::Scope::Scene {
+        cutoff_ms: input.playback_cutoff_ms,
+        window_start_ms: input.playback_cutoff_ms.saturating_sub(understanding_v2::CONTEXT_WINDOW_MS),
+        limit: understanding_v2::MAX_CONTEXT_SEGMENTS,
+    };
+    let materials::Excerpt { source, translation, lines } =
+        materials::excerpt(store, &project.id, scope)?
+            .ok_or(UnderstandingError::MissingOriginalSubtitle)?;
     if !source.media_sha256.eq_ignore_ascii_case(&baseline.sha256) {
         return Err(UnderstandingError::MediaChanged);
     }
-    let translation = versions
-        .iter()
-        .find(|version| {
-            version.role == "translation"
-                && version.language_code.eq_ignore_ascii_case("zh-cn")
-                && version.is_current
-        })
-        .cloned();
-    let context_segments = select_context_segments(&source, input.playback_cutoff_ms)?;
-    let scene_start_ms = context_segments
+    let scene_start_ms = lines
         .first()
         .map(|segment| segment.start_ms)
         .ok_or(UnderstandingError::MissingContext)?;
-    let authorized_segment_ids = context_segments
-        .iter()
-        .map(|segment| segment.id.clone())
-        .collect::<Vec<_>>();
-    let translated_by_source = translation
-        .as_ref()
-        .map(|version| {
-            version
-                .segments
-                .iter()
-                .filter_map(|segment| {
-                    segment
-                        .source_segment_id
-                        .as_ref()
-                        .map(|source_id| (source_id.clone(), segment.text.clone()))
-                })
-                .collect::<BTreeMap<_, _>>()
-        })
-        .unwrap_or_default();
-    let task_segments = context_segments
-        .iter()
+    let authorized_segment_ids = lines.iter().map(|segment| segment.id.clone()).collect::<Vec<_>>();
+    let task_segments = lines
+        .into_iter()
         .map(|segment| TaskSubtitleSegment {
-            segment_id: segment.id.clone(),
+            segment_id: segment.id,
             ordinal: segment.ordinal,
             start_ms: segment.start_ms,
             end_ms: segment.end_ms,
-            source_text: segment.text.clone(),
-            translated_text: translated_by_source.get(&segment.id).cloned(),
+            source_text: segment.text,
+            translated_text: segment.translated_text,
         })
         .collect::<Vec<_>>();
     let template_id = input.prompt_selection.template_id.trim();
@@ -1267,21 +1241,6 @@ fn current_media_baseline(
     })
 }
 
-fn select_context_segments(
-    source: &SubtitleVersion,
-    playback_cutoff_ms: i64,
-) -> Result<Vec<SubtitleSegment>, UnderstandingError> {
-    let eligible = understanding_v2::select_context_segments(&source.segments, playback_cutoff_ms);
-    if eligible.is_empty()
-        || eligible
-            .iter()
-            .any(|segment| segment.start_ms > playback_cutoff_ms)
-    {
-        return Err(UnderstandingError::MissingContext);
-    }
-    Ok(eligible)
-}
-
 fn extract_keyframe(
     ffmpeg: &Path,
     media_path: &Path,
@@ -1430,8 +1389,8 @@ fn load_frames(
 #[allow(clippy::too_many_arguments)]
 fn build_prompt(
     task_id: &str,
-    source: &SubtitleVersion,
-    translation: Option<&SubtitleVersion>,
+    source: &materials::Track,
+    translation: Option<&materials::Track>,
     playback_cutoff_ms: i64,
     scene_start_ms: i64,
     segments: &[TaskSubtitleSegment],

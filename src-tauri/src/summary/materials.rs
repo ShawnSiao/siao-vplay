@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     store::{ProjectStore, StoreError},
-    subtitles::{SubtitleSegment, list_current_subtitle_versions},
+    subtitles::{SubtitleSegment, materials},
 };
 
 #[derive(Serialize)]
@@ -41,14 +41,13 @@ pub(crate) fn prepare(
     let _project_operation = crate::project_operations::Operation::acquire(store, &input.project_id)?;
     validate_input(&input)?;
     let project = store.get_project(&input.project_id)?;
-    let versions = list_current_subtitle_versions(store, &input.project_id)
-        .map_err(|error| StoreError::Validation(error.to_string()))?;
-    let version = versions
-        .iter()
-        .find(|version| version.is_current && version.role == "original")
-        .or_else(|| versions.iter().find(|version| version.is_current))
+    let cutoff = match input.scope {
+        AnalysisScope::CurrentProgress => input.playback_cutoff_ms,
+        AnalysisScope::FullVideo => None,
+    };
+    let (version, segments) = materials::summary(store, &project.id, cutoff)
+        .map_err(|error| StoreError::Validation(error.to_string()))?
         .ok_or_else(|| StoreError::Validation("请先准备当前字幕版本".to_owned()))?;
-    let segments = authorized_segments(&version.segments, input.scope, input.playback_cutoff_ms);
     if segments.is_empty() {
         return Err(StoreError::Validation(
             "授权范围内没有可总结的字幕".to_owned(),
@@ -204,21 +203,6 @@ fn validate_input(input: &PrepareSummaryTaskInput) -> Result<(), StoreError> {
     }
 }
 
-fn authorized_segments(
-    segments: &[SubtitleSegment],
-    scope: AnalysisScope,
-    cutoff_ms: Option<i64>,
-) -> Vec<SubtitleSegment> {
-    segments
-        .iter()
-        .filter(|segment| {
-            scope == AnalysisScope::FullVideo
-                || cutoff_ms.is_some_and(|cutoff| segment.start_ms <= cutoff)
-        })
-        .cloned()
-        .collect()
-}
-
 fn digest_chunk(
     chunk: &PlannedChunk,
     by_id: &BTreeMap<&String, &SubtitleSegment>,
@@ -273,30 +257,12 @@ mod tests {
 
     #[test]
     fn current_progress_never_authorizes_future_start_times() {
-        let segment = |id: &str, start_ms| SubtitleSegment {
-            id: id.into(),
-            lineage_id: id.into(),
-            source_segment_id: None,
-            ordinal: 0,
-            start_ms,
-            end_ms: start_ms + 100,
-            text: id.into(),
-            confidence: None,
-            issue_kind: None,
-            words: vec![],
-        };
-        let authorized = authorized_segments(
-            &[segment("past", 900), segment("future", 1_001)],
-            AnalysisScope::CurrentProgress,
-            Some(1_000),
-        );
-        assert_eq!(
-            authorized
-                .iter()
-                .map(|item| item.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["past"]
-        );
+        let (_directory, store, task) = super::super::test_support::prepared_summary();
+        for (cutoff, expected) in [(Some(0), 1), (Some(1_999), 1), (Some(2_000), 2), (None, 2)] {
+            let (_, segments) = materials::summary(&store, &task.project_id, cutoff).unwrap().unwrap();
+            assert_eq!(segments.len(), expected);
+            assert!(segments.iter().all(|s| cutoff.is_none_or(|ms| s.start_ms <= ms)));
+        }
     }
 
     #[test]

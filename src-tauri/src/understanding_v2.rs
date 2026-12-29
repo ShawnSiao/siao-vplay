@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+#[cfg(test)]
 use crate::subtitles::SubtitleSegment;
 
 mod result;
@@ -72,6 +73,8 @@ pub struct ExplanationMaterialSummary {
     pub end_ms: i64,
 }
 
+// Reference implementation for the bounded SQLite reader.
+#[cfg(test)]
 pub(crate) fn select_context_segments(
     segments: &[SubtitleSegment],
     playback_cutoff_ms: i64,

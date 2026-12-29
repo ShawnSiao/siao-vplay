@@ -6,6 +6,7 @@ pub(crate) mod metadata_page;
 mod metadata_snapshot;
 mod alignment;
 mod read;
+pub(crate) mod materials;
 pub(crate) use alignment::{align_current_translation, align_for_bilingual_export};
 pub use read::{get_subtitle_version, list_current_subtitle_versions, list_subtitle_versions};
 
@@ -1705,6 +1706,7 @@ mod tests {
     mod metadata_page_tests;
     mod metadata_benchmark;
     mod current_track_tests;
+    mod material_reads;
     use std::{fs, process::Command};
 
     use crate::{domain::CreateLocalProjectInput, media};

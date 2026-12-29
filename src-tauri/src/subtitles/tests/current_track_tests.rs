@@ -14,7 +14,7 @@ fn seed_other_projects(store: &ProjectStore, start: i64, end: i64) {
     transaction.commit().unwrap();
 }
 
-fn add_translation(store: &ProjectStore, project: &str, base: &str, language: &str, id: &str) {
+pub(super) fn add_translation(store: &ProjectStore, project: &str, base: &str, language: &str, id: &str) {
     let connection = store.connect().unwrap();
     let track = format!("track-{id}");
     connection.execute("INSERT INTO subtitle_tracks (id,project_id,role,language_code,created_at_ms,updated_at_ms) VALUES (?1,?2,'translation',?3,1,1)", params![track, project, language]).unwrap();
@@ -90,10 +90,7 @@ fn playback_loads_only_the_selected_language_and_checks_the_source_on_switch() {
     assert!(playback::load(&store, "missing", "ja", None).is_err());
 }
 
-#[test]
-#[ignore = "synthetic six-track playback read and serialization benchmark"]
-fn benchmark_multilingual_open() {
-    let (_temp, store, project, original) = create_store_with_subtitles();
+pub(super) fn seed_multilingual(store: &ProjectStore, project: &str, original: &SubtitleVersion) {
     let connection = store.connect().unwrap();
     connection.execute(
         "WITH RECURSIVE cues(i) AS (SELECT 3 UNION ALL SELECT i+1 FROM cues WHERE i < 3000)
@@ -102,13 +99,20 @@ fn benchmark_multilingual_open() {
         [&original.id],
     ).unwrap();
     for lang in ["ja", "zh-cn", "ko", "fr", "th"] {
-        add_translation(&store, &project, &original.id, lang, lang);
+        add_translation(store, project, &original.id, lang, lang);
         connection.execute(
             "INSERT INTO subtitle_segments (id,version_id,source_segment_id,ordinal,start_ms,end_ms,text)
              SELECT ?1||id,?1,id,ordinal,start_ms,end_ms,'Synthetic translation.' FROM subtitle_segments WHERE version_id=?2",
             params![lang, original.id],
         ).unwrap();
     }
+}
+
+#[test]
+#[ignore = "synthetic six-track playback read and serialization benchmark"]
+fn benchmark_multilingual_open() {
+    let (_temp, store, project, original) = create_store_with_subtitles();
+    seed_multilingual(&store, &project, &original);
     let all = || list_current_subtitle_versions(&store, &project).unwrap();
     let selected = || playback::load(&store, &project, "ja", None).unwrap();
     all(); selected();

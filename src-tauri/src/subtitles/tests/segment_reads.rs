@@ -9,7 +9,7 @@ fn long_track_query_uses_both_ordinal_indexes() {
         .prepare(&format!("EXPLAIN QUERY PLAN {SEGMENT_QUERY}"))
         .unwrap();
     let steps = plan
-        .query_map([&original.id], |row| row.get::<_, String>(3))
+        .query_map(params![original.id, None::<i64>], |row| row.get::<_, String>(3))
         .unwrap()
         .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap();

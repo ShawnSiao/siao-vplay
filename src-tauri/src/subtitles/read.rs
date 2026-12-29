@@ -7,7 +7,7 @@ pub(super) const SEGMENT_QUERY: &str =
             w.ordinal, w.start_ms, w.end_ms, w.text, w.confidence
      FROM subtitle_segments s
      LEFT JOIN subtitle_words w ON w.segment_id = s.id
-     WHERE s.version_id = ?1
+     WHERE s.version_id = ?1 AND (?2 IS NULL OR s.start_ms <= ?2)
      ORDER BY s.ordinal, w.ordinal";
 
 pub(super) fn ordinal(value: i64, column: usize) -> rusqlite::Result<usize> {
@@ -24,8 +24,16 @@ pub(super) fn load_segments(
     connection: &rusqlite::Connection,
     version_id: &str,
 ) -> Result<Vec<SubtitleSegment>, SubtitleError> {
+    load_segments_until(connection, version_id, None)
+}
+
+pub(super) fn load_segments_until(
+    connection: &rusqlite::Connection,
+    version_id: &str,
+    cutoff_ms: Option<i64>,
+) -> Result<Vec<SubtitleSegment>, SubtitleError> {
     let mut statement = connection.prepare_cached(SEGMENT_QUERY)?;
-    let mut rows = statement.query([version_id])?;
+    let mut rows = statement.query(rusqlite::params![version_id, cutoff_ms])?;
     let mut segments: Vec<SubtitleSegment> = Vec::new();
     while let Some(row) = rows.next()? {
         // Ordinals are unique within a version but need not be contiguous.

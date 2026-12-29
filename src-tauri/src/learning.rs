@@ -26,7 +26,7 @@ use crate::{
     ai::AiTaskExecutionInfo,
     media,
     store::{ProjectStore, StoreError},
-    subtitles::{self, SubtitleError, SubtitleSegment, SubtitleVersion},
+    subtitles::{SubtitleError, materials},
 };
 
 const PROTOCOL_VERSION: &str = "siaovplay-learning-v1";
@@ -263,10 +263,9 @@ struct QueryMaterial {
 struct TaskBaseline {
     project_revision: i64,
     media_sha256: String,
-    source: SubtitleVersion,
-    translation: Option<SubtitleVersion>,
-    segment: SubtitleSegment,
-    translated_sentence: Option<String>,
+    source: materials::Track,
+    translation: Option<materials::Track>,
+    segment: materials::Line,
 }
 
 pub fn prepare_learning_task(
@@ -324,7 +323,7 @@ pub fn prepare_learning_task(
         selected_text: selected_text.clone(),
         selection_kind: selection_kind.to_owned(),
         source_sentence: baseline.segment.text.clone(),
-        translated_sentence: baseline.translated_sentence.clone(),
+        translated_sentence: baseline.segment.translated_text.clone(),
         source_language_code: baseline.source.language_code.clone(),
         playback_position_ms: input.playback_position_ms,
     };
@@ -708,18 +707,17 @@ where
     if !media_path.is_file() {
         return Err(LearningError::MediaChanged);
     }
-    let current_versions = subtitles::list_current_subtitle_versions(store, &project.id)?;
+    let current_versions = materials::current_tracks(&*store.connect()?, &project.id)?;
     let source_is_current = current_versions.iter().any(|version| {
-        version.role == "original" && version.is_current && version.id == entry.source_version_id
+        version.role == "original" && version.id == entry.source_version_id
     });
     let translation_is_current = match entry.translation_version_id.as_deref() {
         Some(version_id) => current_versions.iter().any(|version| {
-            version.role == "translation" && version.is_current && version.id == version_id
+            version.role == "translation" && version.id == version_id
         }),
         None => !current_versions.iter().any(|version| {
             version.role == "translation"
                 && version.language_code.eq_ignore_ascii_case("zh-cn")
-                && version.is_current
         }),
     };
     if !source_is_current || !translation_is_current {
@@ -1596,43 +1594,20 @@ fn load_task_baseline(
         .source_sha256
         .clone()
         .ok_or(LearningError::MediaChanged)?;
-    let versions = subtitles::list_current_subtitle_versions(store, project_id)?;
-    let source = versions
-        .iter()
-        .find(|version| version.role == "original" && version.is_current)
-        .cloned()
-        .ok_or(LearningError::MissingOriginalSubtitle)?;
+    let materials::Excerpt { source, translation, mut lines } =
+        materials::excerpt(store, project_id, materials::Scope::Sentence(source_segment_id))?
+            .ok_or(LearningError::MissingOriginalSubtitle)?;
     if !source.media_sha256.eq_ignore_ascii_case(&media_sha256) {
         return Err(LearningError::MediaChanged);
     }
-    let segment = source
-        .segments
-        .iter()
-        .find(|segment| segment.id == source_segment_id)
-        .cloned()
+    let segment = lines.pop()
         .ok_or_else(|| LearningError::SegmentNotFound(source_segment_id.to_owned()))?;
-    let translation = versions
-        .iter()
-        .find(|version| {
-            version.role == "translation"
-                && version.language_code.eq_ignore_ascii_case("zh-cn")
-                && version.is_current
-        })
-        .cloned();
-    let translated_sentence = translation.as_ref().and_then(|version| {
-        version
-            .segments
-            .iter()
-            .find(|candidate| candidate.source_segment_id.as_deref() == Some(source_segment_id))
-            .map(|candidate| candidate.text.clone())
-    });
     Ok(TaskBaseline {
         project_revision: project.revision,
         media_sha256,
         source,
         translation,
         segment,
-        translated_sentence,
     })
 }
 
@@ -1965,7 +1940,7 @@ mod tests {
         domain::CreateLocalProjectInput,
         media,
         subtitles::{
-            GeneratedSubtitleCue, PersistTranscriptionInput, SubtitleCue, persist_transcription,
+            self, GeneratedSubtitleCue, PersistTranscriptionInput, SubtitleCue, persist_transcription,
         },
         translation::{TranslationError, prepare_translation_task},
     };
