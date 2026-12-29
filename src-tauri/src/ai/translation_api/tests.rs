@@ -1,5 +1,14 @@
-use super::{execution, policy, repository};
-use crate::translation::{self, PrepareTranslationTaskInput, fixture::TranslationFixture};
+use super::{AiTaskError, AiTaskKind, execution, policy, repository, task_persistence};
+use crate::{
+    ai::{
+        AiError,
+        active_execution::ApiExecutionLease,
+        providers::test_support::mock_service,
+        types::{AiProtocol, AiProviderId},
+    },
+    store::ProjectStore,
+    translation::{self, PrepareTranslationTaskInput, fixture::TranslationFixture},
+};
 use serde_json::{Value, json};
 
 fn prepared() -> (TranslationFixture, translation::TranslationTask) {
@@ -36,9 +45,38 @@ fn translated(prompt: &Value) -> Value {
             .map(|segment| json!({"segmentId": segment["id"], "translatedText": "明天在车站见。"})).collect::<Vec<_>>()})
 }
 
+fn retry(store: &ProjectStore, id: &str, progress: f64) -> ApiExecutionLease {
+    let service = mock_service(
+        AiProviderId::Openai,
+        AiProtocol::OpenaiResponses,
+        "https://example.invalid",
+    );
+    let lease = task_persistence::claim_api(store, AiTaskKind::Translation, id, &service, 1, true)
+        .unwrap();
+    let task = translation::get_translation_task(store, id).unwrap();
+    assert_eq!(task.status, "running");
+    assert_eq!(task.progress, progress);
+    lease
+}
+
+fn track_writes(store: &ProjectStore) {
+    store.connect().unwrap().execute_batch(
+        "CREATE TABLE batch_writes(ordinal INTEGER NOT NULL);
+         CREATE TRIGGER track_batch_writes AFTER UPDATE ON agent_task_batches
+         BEGIN INSERT INTO batch_writes VALUES(NEW.ordinal); END;",
+    ).unwrap();
+}
+
+fn writes(store: &ProjectStore) -> Vec<i64> {
+    let connection = store.connect().unwrap();
+    let mut statement = connection.prepare("SELECT ordinal FROM batch_writes ORDER BY rowid").unwrap();
+    statement.query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+}
+
 #[test]
 fn interrupted_retry_only_sends_unfinished_batches_and_preserves_original_version() {
     let (fixture, task) = prepared();
+    track_writes(&fixture.store);
     let mut calls = 0;
     let first = execution::run_with(&fixture.store, &task.id, |prompt, _| {
         calls += 1;
@@ -48,6 +86,8 @@ fn interrupted_retry_only_sends_unfinished_batches_and_preserves_original_versio
         Ok(translated(prompt).to_string())
     });
     assert!(first.is_err());
+    assert_eq!(calls, 2);
+    assert_eq!(writes(&fixture.store), [0]);
     assert_eq!(
         repository::batches(&fixture.store, &task.id)
             .unwrap()
@@ -69,16 +109,8 @@ fn interrupted_retry_only_sends_unfinished_batches_and_preserves_original_versio
             .status,
         "interrupted"
     );
-    fixture
-        .store
-        .connect()
-        .unwrap()
-        .execute(
-            "UPDATE agent_tasks SET status = 'running' WHERE id = ?1",
-            [&task.id],
-        )
-        .unwrap();
-    let reopened = crate::store::ProjectStore::open(fixture.store.database_path()).unwrap();
+    let reopened = ProjectStore::open(fixture.store.database_path()).unwrap();
+    let _lease = retry(&reopened, &task.id, 0.45);
     let mut retried = 0;
     execution::run_with(&reopened, &task.id, |prompt, _| {
         retried += 1;
@@ -89,6 +121,7 @@ fn interrupted_retry_only_sends_unfinished_batches_and_preserves_original_versio
     })
     .unwrap();
     assert_eq!(retried, 1);
+    assert_eq!(writes(&reopened), [0, 1]);
     let completed = translation::get_translation_task(&fixture.store, &task.id).unwrap();
     assert_eq!(completed.status, "completed");
     assert_ne!(
@@ -106,6 +139,57 @@ fn interrupted_retry_only_sends_unfinished_batches_and_preserves_original_versio
         [&fixture.project_id], |row| row.get(0),
     ).unwrap();
     assert_eq!(Some(translated), completed.output_version_id);
+}
+
+#[test]
+fn cancelled_after_last_checkpoint_retries_without_writes_or_requests() {
+    let (fixture, task) = prepared();
+    let store = &fixture.store;
+    track_writes(store);
+    store.connect().unwrap().execute_batch(
+        "CREATE TRIGGER cancel_before_application AFTER UPDATE ON agent_task_batches
+         WHEN NEW.ordinal = 1 AND NEW.status = 'completed'
+         BEGIN UPDATE agent_tasks SET cancel_requested_at_ms = 1 WHERE id = NEW.task_id; END;",
+    ).unwrap();
+    let mut calls = 0;
+    let result = execution::run_with(store, &task.id, |prompt, _| {
+        calls += 1;
+        Ok(translated(prompt).to_string())
+    });
+    assert!(matches!(result, Err(AiTaskError::Ai(AiError::Cancelled))));
+    assert_eq!(calls, 2);
+    assert_eq!(writes(store), [0, 1]);
+    let reopened = ProjectStore::open(store.database_path()).unwrap();
+    repository::recover(&reopened).unwrap();
+    let cancelled = translation::get_translation_task(&reopened, &task.id).unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    assert!(cancelled.output_version_id.is_none());
+    let _lease = retry(&reopened, &task.id, 0.9);
+    execution::run_with(&reopened, &task.id, |_, _| {
+        panic!("all authorized batches are already complete")
+    }).unwrap();
+    assert_eq!(writes(&reopened), [0, 1]);
+    let completed = translation::get_translation_task(&reopened, &task.id).unwrap();
+    assert_eq!(completed.status, "completed");
+    assert!(completed.output_version_id.is_some());
+}
+
+#[test]
+fn invalid_or_discontinuous_checkpoints_stop_before_any_request_or_write() {
+    for (ordinal, result) in [(0, Some("{}")), (0, None), (1, Some("{}"))] {
+        let (fixture, task) = prepared();
+        let store = &fixture.store;
+        let changed = store.connect().unwrap().execute(
+            "UPDATE agent_task_batches SET status = 'completed', result_json = ?1 WHERE ordinal = ?2",
+            rusqlite::params![result, ordinal],
+        ).unwrap();
+        assert_eq!(changed, 1);
+        track_writes(store);
+        let result = execution::run_with(store, &task.id, |_, _| panic!("invalid checkpoint"));
+        assert!(matches!(result, Err(AiTaskError::Translation(translation::TranslationError::InvalidResult(_)))));
+        assert!(writes(store).is_empty());
+        assert!(translation::get_translation_task(store, &task.id).unwrap().output_version_id.is_none());
+    }
 }
 
 #[test]

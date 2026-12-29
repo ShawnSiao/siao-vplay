@@ -2,7 +2,6 @@ use super::super::{AiError, task_types::AiTaskError};
 use crate::{store::ProjectStore, translation, translation_dispatch};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,32 +98,44 @@ pub(super) fn prepare_batches(
 
 pub(super) fn batches(store: &ProjectStore, id: &str) -> Result<Vec<Batch>, AiTaskError> {
     let connection = store.connect()?;
-    let mut statement = connection.prepare("SELECT id, segment_ids_json, CASE WHEN status = 'completed' THEN result_json ELSE NULL END FROM agent_task_batches WHERE task_id = ?1 ORDER BY ordinal")?;
-    let rows = statement.query_map([id], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, Option<String>>(2)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (id, ids, result) = row?;
-        Ok(Batch {
-            id,
-            segment_ids: serde_json::from_str(&ids)?,
+    let mut statement = connection.prepare(
+        "SELECT id, ordinal, segment_ids_json, status = 'completed', result_json
+         FROM agent_task_batches WHERE task_id = ?1 ORDER BY ordinal",
+    )?;
+    let mut rows = statement.query([id])?;
+    let mut batches = Vec::new();
+    let mut pending = false;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, i64>(1)? != batches.len() as i64 {
+            return Err(invalid("翻译批次序号不连续"));
+        }
+        let result = if row.get::<_, bool>(3)? {
+            let result = row.get::<_, Option<String>>(4)?;
+            if pending || result.is_none() {
+                return Err(invalid("已完成的翻译批次不连续或缺少结果"));
+            }
+            result
+        } else {
+            pending = true;
+            None
+        };
+        batches.push(Batch {
+            id: row.get(0)?,
+            segment_ids: serde_json::from_str(&row.get::<_, String>(2)?)?,
             result,
-        })
-    })
-    .collect()
+        });
+    }
+    Ok(batches)
 }
 
 pub(super) fn save_batch(
     store: &ProjectStore,
     task: &str,
     batch: &str,
-    result: &Value,
+    result: &impl Serialize,
     progress: f64,
 ) -> Result<(), AiTaskError> {
+    let result_json = serde_json::to_string(result)?;
     let mut connection = store.connect()?;
     let tx = connection.transaction()?;
     let timestamp = super::super::task_persistence::now_ms()?;
@@ -132,7 +143,7 @@ pub(super) fn save_batch(
     if changed != 1 {
         return Err(AiError::Cancelled.into());
     }
-    let saved = tx.execute("UPDATE agent_task_batches SET status = 'completed', result_json = ?3, error_code = NULL, error_message = NULL, completed_at_ms = ?4, updated_at_ms = ?4 WHERE id = ?1 AND task_id = ?2", params![batch, task, serde_json::to_string(result)?, timestamp])?;
+    let saved = tx.execute("UPDATE agent_task_batches SET status = 'completed', result_json = ?3, error_code = NULL, error_message = NULL, completed_at_ms = ?4, updated_at_ms = ?4 WHERE id = ?1 AND task_id = ?2", params![batch, task, result_json, timestamp])?;
     if saved != 1 {
         return Err(invalid("翻译批次已改变"));
     }

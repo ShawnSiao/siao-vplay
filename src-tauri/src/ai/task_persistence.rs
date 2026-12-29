@@ -61,6 +61,10 @@ pub fn claim_api(
     } else {
         "status = 'queued'"
     };
+    let progress = match kind {
+        AiTaskKind::Translation => "progress",
+        AiTaskKind::Explanation | AiTaskKind::Learning => "0.1",
+    };
     let query = format!(
         "UPDATE {}
          SET handoff_kind = 'manual', execution_kind = 'api',
@@ -68,7 +72,7 @@ pub fn claim_api(
              provider_id = ?4, model_id = ?5,
              provider_request_id = NULL, usage_json = NULL,
              receiver_label = '已选择的 AI 服务',
-             status = 'running', stage = 'running', progress = 0.1,
+             status = 'running', stage = 'running', progress = {progress},
              error_code = NULL, error_message = NULL, cancel_requested_at_ms = NULL,
              started_at_ms = ?6, completed_at_ms = NULL, updated_at_ms = ?6
          WHERE id = ?1 AND {expected}",

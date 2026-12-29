@@ -91,34 +91,34 @@ pub(super) fn run_with(
     let context: Value = translation_dispatch::read_json(store, id, "input/context.json")?;
     let glossary: Value = translation_dispatch::read_json(store, id, "input/glossary.json")?;
     let cancelled = task_cancellation::for_task(store, id);
-    let mut accepted = Vec::new();
+    let mut accepted = Vec::with_capacity(task.segment_count);
     for (position, batch) in batches.iter().enumerate() {
-        if cancelled()? {
+        // Check before replay, before each request and again before applying the result.
+        if (position == 0 || batch.result.is_none()) && cancelled()? {
             return Err(AiError::Cancelled.into());
         }
-        let raw = match &batch.result {
-            Some(result) => result.clone(),
-            None => {
-                translation::baseline::verify(store, &task)?;
-                let start = accepted.len();
-                let selected = &segments[start..start + batch.segment_ids.len()];
-                let mut prompt = json!({"protocolVersion": task.protocol_version, "taskId": id,
-                    "sourceVersionId": task.source_version_id, "sourceLanguageCode": task.source_language_code,
-                    "targetLanguageCode": task.target_language_code, "segments": selected,
-                    "context": context, "glossary": glossary});
-                let lines = previous_lines(&segments[..start], selected, &policy);
-                if !lines.is_empty() {
-                    prompt["previousLines"] = json!(lines);
-                }
-                generate(&prompt, &schema(&task, &batch.segment_ids))?
-            }
-        };
+        if let Some(raw) = &batch.result {
+            accepted.extend(validate(&task, &batch.segment_ids, raw)?.translations);
+            continue;
+        }
+        translation::baseline::verify(store, &task)?;
+        let start = accepted.len();
+        let selected = &segments[start..start + batch.segment_ids.len()];
+        let mut prompt = json!({"protocolVersion": task.protocol_version, "taskId": id,
+            "sourceVersionId": task.source_version_id, "sourceLanguageCode": task.source_language_code,
+            "targetLanguageCode": task.target_language_code, "segments": selected,
+            "context": context, "glossary": glossary});
+        let lines = previous_lines(&segments[..start], selected, &policy);
+        if !lines.is_empty() {
+            prompt["previousLines"] = json!(lines);
+        }
+        let raw = generate(&prompt, &schema(&task, &batch.segment_ids))?;
         let result = validate(&task, &batch.segment_ids, &raw)?;
         repository::save_batch(
             store,
             id,
             &batch.id,
-            &serde_json::to_value(&result)?,
+            &result,
             (position + 1) as f64 / batches.len() as f64 * 0.9,
         )?;
         accepted.extend(result.translations);
