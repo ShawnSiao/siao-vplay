@@ -76,14 +76,8 @@ pub fn generate(
     let (payload, request_id) = send_generation(request, input)?;
     let output_text = payload
         .pointer("/candidates/0/content/parts/0/text")
-        .and_then(Value::as_str)
-        .ok_or(AiError::InvalidResponse)?
-        .to_owned();
-    Ok(ProviderOutput {
-        output_text,
-        provider_request_id: request_id,
-        usage: crate::ai::usage::TokenUsage::read(service.protocol, &payload),
-    })
+        .and_then(Value::as_str);
+    ProviderOutput::from_payload(service.protocol, &payload, request_id, output_text)
 }
 
 #[cfg(test)]

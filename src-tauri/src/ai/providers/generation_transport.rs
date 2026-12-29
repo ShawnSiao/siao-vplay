@@ -50,6 +50,7 @@ pub(super) fn send(
                 return Err(ProviderFailure {
                     error,
                     provider_request_id: request_id,
+                    usage: None,
                 });
             }
             let mut bytes = Vec::new();
@@ -62,6 +63,7 @@ pub(super) fn send(
             let payload = serde_json::from_slice(&bytes).map_err(|_| ProviderFailure {
                 error: AiError::InvalidResponse,
                 provider_request_id: request_id.clone(),
+                usage: None,
             })?;
             Ok((payload, request_id))
         }

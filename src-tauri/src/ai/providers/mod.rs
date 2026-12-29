@@ -25,6 +25,7 @@ use super::{
     error::AiError,
     network,
     types::{AiModelInfo, AiProtocol, AiProviderId, ResolvedAiService},
+    usage::TokenUsage,
 };
 
 pub type CancellationCheck = std::sync::Arc<dyn Fn() -> Result<bool, AiError> + Send + Sync>;
@@ -45,13 +46,45 @@ pub struct GenerationInput {
 pub struct ProviderOutput {
     pub output_text: String,
     pub provider_request_id: Option<String>,
-    pub usage: Option<super::usage::TokenUsage>,
+    pub usage: Option<TokenUsage>,
+}
+
+impl ProviderOutput {
+    fn from_payload(
+        protocol: AiProtocol,
+        payload: &Value,
+        request_id: Option<String>,
+        text: Option<&str>,
+    ) -> Result<Self, ProviderFailure> {
+        let usage = TokenUsage::read(protocol, payload);
+        let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+            return Err(ProviderFailure {
+                error: AiError::InvalidResponse,
+                provider_request_id: None,
+                usage,
+            });
+        };
+        let provider_request_id = match protocol {
+            AiProtocol::GeminiGenerateContent => request_id,
+            _ => payload
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or(request_id),
+        };
+        Ok(Self {
+            output_text: text.to_owned(),
+            provider_request_id,
+            usage,
+        })
+    }
 }
 
 #[derive(Debug)]
 pub struct ProviderFailure {
     pub error: AiError,
     pub provider_request_id: Option<String>,
+    pub(super) usage: Option<TokenUsage>,
 }
 
 impl From<AiError> for ProviderFailure {
@@ -59,6 +92,7 @@ impl From<AiError> for ProviderFailure {
         Self {
             error,
             provider_request_id: None,
+            usage: None,
         }
     }
 }
@@ -146,6 +180,7 @@ pub(super) fn checked(response: Response, not_found: AiError) -> Result<Response
     Err(ProviderFailure {
         error,
         provider_request_id: request_id,
+        usage: None,
     })
 }
 
@@ -181,6 +216,7 @@ pub(super) fn json_value(response: Response) -> Result<(Value, Option<String>), 
     let payload = response.json::<Value>().map_err(|_| ProviderFailure {
         error: AiError::InvalidResponse,
         provider_request_id: request_id.clone(),
+        usage: None,
     })?;
     Ok((payload, request_id))
 }

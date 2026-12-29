@@ -75,18 +75,8 @@ pub fn generate(
                     .then(|| item.get("text").and_then(Value::as_str))
                     .flatten()
             })
-        })
-        .ok_or(AiError::InvalidResponse)?
-        .to_owned();
-    Ok(ProviderOutput {
-        output_text,
-        provider_request_id: payload
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .or(request_id),
-        usage: crate::ai::usage::TokenUsage::read(service.protocol, &payload),
-    })
+        });
+    ProviderOutput::from_payload(service.protocol, &payload, request_id, output_text)
 }
 
 #[cfg(test)]

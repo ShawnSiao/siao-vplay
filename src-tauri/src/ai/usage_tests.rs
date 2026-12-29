@@ -91,6 +91,58 @@ fn summary_request(
 }
 
 #[test]
+fn unusable_generation_counts_reported_tokens_once_for_each_protocol() {
+    let fixture = crate::understanding::test_fixture::Fixture::new();
+    let cases = [
+        (
+            AiProviderId::Deepseek,
+            AiProtocol::OpenaiChatCompletions,
+            r#"{"choices":[],"id":"private","usage":{"prompt_tokens":100,"completion_tokens":30,"note":"private"}}"#,
+        ),
+        (
+            AiProviderId::Openai,
+            AiProtocol::OpenaiResponses,
+            r#"{"output":[],"usage":{"input_tokens":100,"output_tokens":30}}"#,
+        ),
+        (
+            AiProviderId::Gemini,
+            AiProtocol::GeminiGenerateContent,
+            r#"{"candidates":[],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":30}}"#,
+        ),
+        (
+            AiProviderId::Anthropic,
+            AiProtocol::AnthropicMessages,
+            r#"{"content":[{"type":"text","text":"  "}],"usage":{"input_tokens":100,"output_tokens":30}}"#,
+        ),
+    ];
+    for (provider, protocol, body) in cases {
+        let server = serve_once(200, body);
+        let mut service = mock_service(provider, protocol, &server.url);
+        let id = format!("{protocol:?}");
+        service.service_config_id = Some(id.clone());
+        let failure = generate(
+            &fixture.store,
+            Activity::Summary { retry: false },
+            &service,
+            &server.generation_input(),
+        )
+        .unwrap_err();
+        assert!(server.finish().starts_with("POST "));
+        assert_eq!(failure.error.code(), "invalid_response");
+        assert!(failure.provider_request_id.is_none());
+        assert!(!crate::ai::error::AiCommandError::from(failure.error).retryable);
+        let usage = read(&fixture.store, &id).unwrap();
+        assert!(!serde_json::to_string(&usage).unwrap().contains("private"));
+        assert_eq!(usage.entries.len(), 1);
+        let row = &usage.entries[0];
+        assert_eq!((row.attempts, row.failures, row.retries), (1, 1, 0));
+        assert_eq!((row.input.tokens, row.input.reports), (100, 1));
+        assert_eq!((row.output.tokens, row.output.reports), (30, 1));
+        assert_eq!((row.cached.tokens, row.cached.reports), (0, 0));
+    }
+}
+
+#[test]
 fn aggregates_only_attempts_for_the_requested_service_model_and_activity_after_upgrade() {
     let fixture = crate::understanding::test_fixture::Fixture::new();
     fixture

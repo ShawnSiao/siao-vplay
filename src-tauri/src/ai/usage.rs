@@ -97,11 +97,11 @@ pub(super) fn generate(
     let result = providers::generate(service, input);
     let elapsed_ms = started.elapsed().as_millis() as i64;
     if let Some(id) = service.service_config_id.as_deref() {
-        let usage = result
-            .as_ref()
-            .ok()
-            .and_then(|output| output.usage)
-            .unwrap_or_default();
+        let usage = match &result {
+            Ok(output) => output.usage,
+            Err(failure) => failure.usage,
+        }
+        .unwrap_or_default();
         // Statistics must never trigger a repeat of an already issued model request.
         let _ = record(
             store,
